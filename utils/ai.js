@@ -28,9 +28,12 @@ const MODELS = {
 // Estimated prices (USD per million tokens); adjust in the environment if
 // Anthropic's prices differ. Only used for the usage report.
 const PRICES = {
-  fast: () => [Number(process.env.AI_PRICE_FAST_IN) || 1, Number(process.env.AI_PRICE_FAST_OUT) || 5],
-  smart: () => [Number(process.env.AI_PRICE_SMART_IN) || 3, Number(process.env.AI_PRICE_SMART_OUT) || 15],
+  fast: () => [Number(process.env.AI_PRICE_FAST_IN) || 0.1, Number(process.env.AI_PRICE_FAST_OUT) || 0.5],
+  smart: () => [Number(process.env.AI_PRICE_SMART_IN) || 2, Number(process.env.AI_PRICE_SMART_OUT) || 10],
 };
+
+// Extra output room for the model's thinking, on top of each task's answer size.
+const THINKING_HEADROOM = { fast: 2000, smart: 6000 };
 
 const defaultMonthlyLimit = () => Math.max(0, Number(process.env.AI_DEFAULT_MONTHLY_LIMIT) || 500);
 const aiConfigured = () => !!(process.env.ANTHROPIC_API_KEY && process.env.ANTHROPIC_API_KEY.trim());
@@ -162,39 +165,56 @@ async function runAi({ req, feature, tier = 'fast', system, content, tool, maxTo
   recentByUser.set(user.id, times);
 
   const model = (MODELS[tier] || MODELS.fast)();
+  // Current Claude models reject a forced tool_choice ('tool' / 'any') and
+  // think before answering (thinking counts toward max_tokens). So: let the
+  // model choose (auto), tell it plainly to answer through the tool, give
+  // thinking its own headroom, and retry once if it answered in text instead.
+  const toolRule = tool ? `\n\nGive your answer ONLY by calling the \`${tool.name}\` tool, exactly once. Do not reply in plain text.` : '';
   const body = {
     model,
-    max_tokens: maxTokens,
-    system,
+    max_tokens: maxTokens + THINKING_HEADROOM[tier === 'smart' ? 'smart' : 'fast'],
+    system: Array.isArray(system) ? [...system, ...(toolRule ? [{ type: 'text', text: toolRule.trim() }] : [])] : `${system || ''}${toolRule}`,
     messages: [{ role: 'user', content }],
-    ...(tool ? { tools: [tool], tool_choice: { type: 'tool', name: tool.name } } : {}),
+    output_config: { effort: tier === 'smart' ? 'medium' : 'low' },
+    ...(tool ? { tools: [tool], tool_choice: { type: 'auto' } } : {}),
   };
   const base = { organization_id: user.organization_id, company_id: companyId, user_id: user.id, feature, model };
-  const started = Date.now();
-  let data;
-  try {
-    data = await callApi(body, timeoutMs);
-  } catch (e) {
-    await logUsage({ ...base, status: 'error', error: e.code || e.message, duration_ms: Date.now() - started });
-    throw e;
-  }
-  const usage = data.usage || {};
   const [pin, pout] = (PRICES[tier] || PRICES.fast)();
-  const inTok = (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0);
-  const outTok = usage.output_tokens || 0;
-  await logUsage({
-    ...base, input_tokens: inTok, output_tokens: outTok,
-    cost_usd: (inTok * pin + outTok * pout) / 1e6, status: 'ok', duration_ms: Date.now() - started,
-  });
-
-  let result;
-  if (tool) {
-    const block = (data.content || []).find((b) => b.type === 'tool_use' && b.name === tool.name);
-    result = block ? block.input : null;
-  } else {
-    result = (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
+  let inTok = 0;
+  let outTok = 0;
+  let result = null;
+  let stop = '';
+  for (let attempt = 0; attempt < (tool ? 2 : 1) && !result; attempt++) {
+    const started = Date.now();
+    let data;
+    try {
+      data = await callApi(body, timeoutMs);
+    } catch (e) {
+      await logUsage({ ...base, status: 'error', error: e.code || e.message, duration_ms: Date.now() - started });
+      throw e;
+    }
+    const usage = data.usage || {};
+    const i = (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0);
+    const o = usage.output_tokens || 0;
+    inTok += i; outTok += o;
+    stop = data.stop_reason || '';
+    if (tool) {
+      const block = (data.content || []).find((b) => b.type === 'tool_use' && b.name === tool.name);
+      result = block && block.input && typeof block.input === 'object' && Object.keys(block.input).length ? block.input : null;
+    } else {
+      result = (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('').trim() || null;
+    }
+    await logUsage({
+      ...base, input_tokens: i, output_tokens: o, cost_usd: (i * pin + o * pout) / 1e6,
+      status: result ? 'ok' : 'error', error: result ? null : `no_answer:${stop}`, duration_ms: Date.now() - started,
+    });
+    if (stop === 'refusal' || stop === 'max_tokens') break; // a retry would end the same way
   }
-  if (!result || (typeof result === 'string' && !result)) throw new AiError('The AI returned an empty answer. Please try again.', 502, 'failed');
+  if (!result) {
+    if (stop === 'refusal') throw new AiError('The AI declined to process this document.', 502, 'failed');
+    if (stop === 'max_tokens') throw new AiError('This document is too long for the AI to finish in one go. Try a shorter file or fewer pages.', 502, 'failed');
+    throw new AiError('The AI returned an empty answer. Please try again.', 502, 'failed');
+  }
   return { result, usage: { input_tokens: inTok, output_tokens: outTok } };
 }
 
