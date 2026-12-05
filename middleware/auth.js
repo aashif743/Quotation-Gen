@@ -28,6 +28,17 @@ function canManageAttendance(req, res, next) {
   res.status(403).json({ message: 'You do not have access to attendance.' });
 }
 
+// Tenders: any admin, OR a staff member granted `can_manage_bids` (the
+// company's bid officer) — sees every bid, keeps the Bid Profile and document
+// vault, and approves bids without waiting for an admin.
+const hasBidManage = (user) =>
+  !!user && (user.role === 'admin' || user.can_manage_bids === 1 || user.can_manage_bids === true);
+
+function canManageBids(req, res, next) {
+  if (req.isAuthenticated() && hasBidManage(req.user)) return next();
+  res.status(403).json({ message: 'Only an admin or a bid manager can do this.' });
+}
+
 // Staff salaries & pay slips: admins only, minus any admin explicitly
 // flagged `no_payroll_access` (e.g. Sales / Operations who otherwise see
 // everything).
@@ -79,6 +90,8 @@ module.exports = {
   isAuthenticated,
   isAdmin,
   canManageAttendance,
+  canManageBids,
+  hasBidManage,
   canAccessPayroll,
   hasPayrollAccess,
   canViewAudit,

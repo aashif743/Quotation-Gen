@@ -90,6 +90,7 @@ export const createUser = async (data: {
   password: string;
   role: UserRole;
   can_manage_attendance?: boolean;
+  can_manage_bids?: boolean;
   no_payroll_access?: boolean;
   can_view_audit?: boolean;
   no_payment_access?: boolean;
@@ -101,7 +102,7 @@ export const createUser = async (data: {
 
 export const updateUser = async (
   id: number,
-  data: { name?: string; email?: string; role?: UserRole; password?: string; can_manage_attendance?: boolean; no_payroll_access?: boolean; can_view_audit?: boolean; no_payment_access?: boolean; no_delivery_access?: boolean }
+  data: { name?: string; email?: string; role?: UserRole; password?: string; can_manage_attendance?: boolean; can_manage_bids?: boolean; no_payroll_access?: boolean; can_view_audit?: boolean; no_payment_access?: boolean; no_delivery_access?: boolean }
 ): Promise<ManagedUser> => {
   const response = await api.put(`/users/${id}`, data);
   return response.data;

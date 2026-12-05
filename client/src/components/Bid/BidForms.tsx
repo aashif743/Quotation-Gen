@@ -525,6 +525,38 @@ const BankDetailsForm: React.FC<{ ctx: BidFormContext }> = ({ ctx }) => {
   );
 };
 
+/**
+ * A write-up (method statement, technical proposal …) as a bid-pack page.
+ * "## " lines are headings, "- " lines bullets, numbered lines a list.
+ */
+export const WriteupForm: React.FC<{ title: string; text: string; ctx: BidFormContext }> = ({ title, text, ctx }) => {
+  const t = ctx.data.tender || {};
+  const blocks: React.ReactNode[] = [];
+  let bullets: string[] = [];
+  const flush = () => {
+    if (bullets.length) blocks.push(<List key={`l${blocks.length}`} type="disc" items={bullets} />);
+    bullets = [];
+  };
+  String(text || '').replace(/\r/g, '').split('\n').forEach((raw) => {
+    const line = raw.trim().replace(/\*\*/g, '');
+    if (!line) { flush(); return; }
+    const h = line.match(/^#{1,3}\s+(.*)$/);
+    const b = line.match(/^[-•*]\s+(.*)$/);
+    if (b) { bullets.push(b[1]); return; }
+    flush();
+    if (h) blocks.push(<div key={`h${blocks.length}`} style={{ fontWeight: 700, fontSize: 14, margin: '12px 0 6px' }} data-pdf-keep>{h[1]}</div>);
+    else blocks.push(<P key={`p${blocks.length}`}>{line}</P>);
+  });
+  flush();
+  return (
+    <Page form="writeup">
+      <div style={{ textAlign: 'right', fontSize: 11.5, color: '#4b5563', marginBottom: 10 }}>{ctx.profile.legal_name || ctx.company.name}</div>
+      <Title sub={[t.title, t.reference_number].filter(Boolean).join(' — ')}>{title}</Title>
+      {blocks}
+    </Page>
+  );
+};
+
 /** Render one form by key. */
 export const BidFormView: React.FC<{ form: string; ctx: BidFormContext }> = ({ form, ctx }) => {
   switch (form) {

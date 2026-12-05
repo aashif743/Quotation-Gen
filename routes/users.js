@@ -14,7 +14,7 @@ const VALID_ROLES = ['staff', 'admin'];
 router.get('/', async (req, res) => {
   try {
     const [users] = await db.execute(`
-      SELECT u.id, u.name, u.email, u.role, u.can_manage_attendance, u.no_payroll_access, u.no_payment_access, u.no_delivery_access, u.can_view_audit,
+      SELECT u.id, u.name, u.email, u.role, u.can_manage_attendance, u.can_manage_bids, u.no_payroll_access, u.no_payment_access, u.no_delivery_access, u.can_view_audit,
              u.last_login_at, u.last_seen_at, u.created_at,
              (SELECT COUNT(*) FROM quotations q WHERE q.created_by = u.id) AS quotation_count,
              (SELECT COUNT(*) FROM invoices i WHERE i.created_by = u.id) AS invoice_count
@@ -58,12 +58,12 @@ router.post('/', async (req, res) => {
     const hashed = await bcrypt.hash(password, await bcrypt.genSalt(10));
     // New accounts join the creating admin's organization.
     const [result] = await db.execute(
-      'INSERT INTO users (organization_id, name, email, password, role, can_manage_attendance, no_payroll_access, can_view_audit, no_payment_access, no_delivery_access) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [req.user.organization_id, name, email, hashed, userRole, can_manage_attendance ? 1 : 0, noPayroll, auditFlag, noPayments, noDelivery]
+      'INSERT INTO users (organization_id, name, email, password, role, can_manage_attendance, can_manage_bids, no_payroll_access, can_view_audit, no_payment_access, no_delivery_access) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [req.user.organization_id, name, email, hashed, userRole, can_manage_attendance ? 1 : 0, req.body.can_manage_bids ? 1 : 0, noPayroll, auditFlag, noPayments, noDelivery]
     );
 
     const [newUser] = await db.execute(
-      'SELECT id, name, email, role, can_manage_attendance, no_payroll_access, no_payment_access, no_delivery_access, can_view_audit, created_at FROM users WHERE id = ?',
+      'SELECT id, name, email, role, can_manage_attendance, can_manage_bids, no_payroll_access, no_payment_access, no_delivery_access, can_view_audit, created_at FROM users WHERE id = ?',
       [result.insertId]
     );
     res.status(201).json(newUser[0]);
@@ -115,6 +115,10 @@ router.put('/:id', async (req, res) => {
       fields.push('can_manage_attendance = ?');
       values.push(can_manage_attendance ? 1 : 0);
     }
+    if (req.body.can_manage_bids !== undefined) {
+      fields.push('can_manage_bids = ?');
+      values.push(req.body.can_manage_bids ? 1 : 0);
+    }
     // Payroll restriction can only be changed by an admin who has payroll
     // access themselves (so a restricted admin can't lift their own block).
     if (req.body.no_payroll_access !== undefined) {
@@ -160,7 +164,7 @@ router.put('/:id', async (req, res) => {
     await db.execute(`UPDATE users SET ${fields.join(', ')} WHERE id = ?`, values);
 
     const [updated] = await db.execute(
-      'SELECT id, name, email, role, can_manage_attendance, no_payroll_access, no_payment_access, no_delivery_access, can_view_audit, created_at FROM users WHERE id = ?',
+      'SELECT id, name, email, role, can_manage_attendance, can_manage_bids, no_payroll_access, no_payment_access, no_delivery_access, can_view_audit, created_at FROM users WHERE id = ?',
       [userId]
     );
     res.json(updated[0]);

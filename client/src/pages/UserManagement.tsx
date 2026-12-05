@@ -15,6 +15,7 @@ import {
   Receipt,
   Mail,
   Fingerprint,
+  Gavel,
 } from 'lucide-react';
 
 interface FormState {
@@ -23,6 +24,7 @@ interface FormState {
   password: string;
   role: UserRole;
   canManageAttendance: boolean;
+  canManageBids: boolean;
   /** Admin only: hide staff salaries & pay slips (e.g. Sales, Operations). */
   noPayrollAccess: boolean;
   /** Can open the Audit Log (only grantable by someone who has it). */
@@ -31,7 +33,7 @@ interface FormState {
   noDeliveryAccess: boolean;
 }
 
-const emptyForm: FormState = { name: '', email: '', password: '', role: 'staff', canManageAttendance: false, noPayrollAccess: false, canViewAudit: false, noPaymentAccess: false, noDeliveryAccess: false };
+const emptyForm: FormState = { name: '', email: '', password: '', role: 'staff', canManageAttendance: false, canManageBids: false, noPayrollAccess: false, canViewAudit: false, noPaymentAccess: false, noDeliveryAccess: false };
 
 const UserManagement: React.FC = () => {
   const { user: currentUser, canAccessPayroll, canViewAudit, canHandlePayments, canUseDeliveryNotes } = useAuth();
@@ -72,7 +74,7 @@ const UserManagement: React.FC = () => {
 
   const openEdit = (u: ManagedUser) => {
     setEditingUser(u);
-    setForm({ name: u.name, email: u.email, password: '', role: u.role, canManageAttendance: !!u.can_manage_attendance, noPayrollAccess: !!u.no_payroll_access, canViewAudit: !!u.can_view_audit, noPaymentAccess: !!u.no_payment_access, noDeliveryAccess: !!u.no_delivery_access });
+    setForm({ name: u.name, email: u.email, password: '', role: u.role, canManageAttendance: !!u.can_manage_attendance, canManageBids: !!u.can_manage_bids, noPayrollAccess: !!u.no_payroll_access, canViewAudit: !!u.can_view_audit, noPaymentAccess: !!u.no_payment_access, noDeliveryAccess: !!u.no_delivery_access });
     setFormError('');
     setModalOpen(true);
   };
@@ -98,11 +100,12 @@ const UserManagement: React.FC = () => {
       // Only staff carry the attendance flag; admins already have full access.
       const attendanceFlag = form.role === 'admin' ? false : form.canManageAttendance;
       if (editingUser) {
-        const payload: { name: string; email: string; role: UserRole; password?: string; can_manage_attendance: boolean; no_payroll_access?: boolean; can_view_audit?: boolean; no_payment_access?: boolean; no_delivery_access?: boolean } = {
+        const payload: { name: string; email: string; role: UserRole; password?: string; can_manage_attendance: boolean; can_manage_bids: boolean; no_payroll_access?: boolean; can_view_audit?: boolean; no_payment_access?: boolean; no_delivery_access?: boolean } = {
           name: form.name,
           email: form.email,
           role: form.role,
           can_manage_attendance: attendanceFlag,
+          can_manage_bids: form.role === 'admin' ? false : form.canManageBids,
         };
         // Only admins who can see payroll may change the restriction.
         if (canAccessPayroll) payload.no_payroll_access = form.role === 'admin' && form.noPayrollAccess;
@@ -119,6 +122,7 @@ const UserManagement: React.FC = () => {
           password: form.password,
           role: form.role,
           can_manage_attendance: attendanceFlag,
+          can_manage_bids: form.role === 'admin' ? false : form.canManageBids,
           ...(canAccessPayroll ? { no_payroll_access: form.role === 'admin' && form.noPayrollAccess } : {}),
           ...(canViewAudit ? { can_view_audit: form.role === 'admin' && form.canViewAudit } : {}),
           ...(canHandlePayments ? { no_payment_access: form.noPaymentAccess } : {}),
@@ -286,6 +290,12 @@ const UserManagement: React.FC = () => {
                             No delivery notes
                           </span>
                         )}
+                        {u.role !== 'admin' && !!u.can_manage_bids && (
+                          <span className="inline-flex items-center text-xs font-medium px-2 py-1 rounded-full bg-amber-100 text-amber-800" title="Runs tenders: sees all bids, keeps the Bid Profile and documents, approves bids">
+                            <Gavel className="h-3 w-3 mr-1" />
+                            Bid manager
+                          </span>
+                        )}
                         {u.role !== 'admin' && !!u.can_manage_attendance && (
                           <span className="inline-flex items-center text-xs font-medium px-2 py-1 rounded-full bg-indigo-100 text-indigo-700">
                             <Fingerprint className="h-3 w-3 mr-1" />
@@ -430,6 +440,27 @@ const UserManagement: React.FC = () => {
                       <span className="block text-xs text-gray-500">
                         Let this staff member open the Attendance section (manage devices, enroll staff,
                         view records) without making them an admin.
+                      </span>
+                    </span>
+                  </label>
+                </div>
+              )}
+
+              {/* Bid manager — a staff-only permission (admins already have it). */}
+              {form.role !== 'admin' && (
+                <div className="rounded-lg border border-gray-200 p-3">
+                  <label className="flex items-start cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={form.canManageBids}
+                      onChange={(e) => setForm({ ...form, canManageBids: e.target.checked })}
+                      className="mt-0.5 h-4 w-4 rounded border-gray-300 text-green-600 focus:ring-green-500"
+                    />
+                    <span className="ml-2">
+                      <span className="block text-sm font-medium text-gray-800">Bid manager</span>
+                      <span className="block text-xs text-gray-500">
+                        Let this staff member run tenders without an admin: see every bid, keep the Bid Profile
+                        and company documents up to date, and approve bids for submission.
                       </span>
                     </span>
                   </label>

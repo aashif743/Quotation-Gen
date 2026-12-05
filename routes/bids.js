@@ -3,7 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const multer = require('multer');
 const db = require('../config/database');
-const { isAuthenticated, isAdmin } = require('../middleware/auth');
+const { isAuthenticated, canManageBids, hasBidManage } = require('../middleware/auth');
 const { moveToRecycleBin } = require('../utils/recycleBin');
 const { requireCompanyAccess, companyInOrg, orgParamGuard } = require('../utils/tenancy');
 const { getCompanyPrefix } = require('../utils/quotePrefix');
@@ -13,13 +13,15 @@ const { readTender, fillBlanksWithAi, specsFromBrochure, DOC_TYPES } = require('
 const { fillDocx } = require('../utils/docxFill');
 const { buildFacts, factsForAi } = require('../utils/bidFacts');
 const { docxToText } = require('../utils/docxText');
+const { askTender, writeForBid, KINDS } = require('../utils/bidAssistant');
+const { textToDocx } = require('../utils/docxWrite');
 
 // Tenders & RFQs.
 //   /api/bids/profile     the company's Bid Profile (facts every bid asks for)
 //   /api/bids/documents   the company's document vault (certificates etc.)
 //   /api/bids             bids: upload a tender → AI reads it → workspace
-// Admins manage the profile and the vault; everyone can read them and
-// prepare bids (staff see the bids they created, admins see all).
+// Admins and bid managers (users.can_manage_bids) keep the profile and the
+// vault, see every bid and approve; other staff see the bids they created.
 // Uploaded files are never deleted automatically.
 
 const router = express.Router();
@@ -93,7 +95,7 @@ router.get('/profile', async (req, res) => {
 });
 
 // PUT /api/bids/profile — { company_id, profile } (admins)
-router.put('/profile', isAdmin, async (req, res) => {
+router.put('/profile', canManageBids, async (req, res) => {
   try {
     await assertCompany(req, req.body.company_id);
     const json = JSON.stringify(req.body.profile || {});
@@ -127,7 +129,7 @@ router.get('/documents', async (req, res) => {
 });
 
 // POST /api/bids/documents — multipart: file + company_id, doc_type, title, issued_on, expires_on, notes (admins)
-router.post('/documents', isAdmin, async (req, res) => {
+router.post('/documents', canManageBids, async (req, res) => {
   try {
     await run(vaultUpload, req, res);
     if (!req.file) throw new BidError('Choose a file (PDF or photo).');
@@ -149,7 +151,7 @@ router.post('/documents', isAdmin, async (req, res) => {
 });
 
 // PUT /api/bids/documents/:docId — { title, doc_type, issued_on, expires_on, notes } (admins)
-router.put('/documents/:docId', isAdmin, async (req, res) => {
+router.put('/documents/:docId', canManageBids, async (req, res) => {
   try {
     const b = req.body || {};
     await db.execute(
@@ -165,7 +167,7 @@ router.put('/documents/:docId', isAdmin, async (req, res) => {
 });
 
 // DELETE /api/bids/documents/:docId — to Recently Deleted (the file is kept).
-router.delete('/documents/:docId', isAdmin, async (req, res) => {
+router.delete('/documents/:docId', canManageBids, async (req, res) => {
   try {
     const r = await moveToRecycleBin('bid_document', req.params.docId, req);
     if (!r.affectedRows) return res.status(404).json({ error: 'Document not found' });
@@ -216,7 +218,7 @@ async function loadBid(id) {
 async function accessibleBid(req, id) {
   const bid = await loadBid(id);
   if (!bid) throw new BidError('Bid not found', 404);
-  if (req.user.role !== 'admin' && bid.created_by !== req.user.id) throw new BidError('You do not have access to this bid', 403);
+  if (!hasBidManage(req.user) && bid.created_by !== req.user.id) throw new BidError('You do not have access to this bid', 403);
   return bid;
 }
 
@@ -309,7 +311,7 @@ router.get('/', async (req, res) => {
     await assertCompany(req, req.query.company_id);
     const where = ['b.company_id = ?'];
     const args = [req.query.company_id];
-    if (req.user.role !== 'admin') { where.push('b.created_by = ?'); args.push(req.user.id); }
+    if (!hasBidManage(req.user)) { where.push('b.created_by = ?'); args.push(req.user.id); }
     const [rows] = await db.execute(`${BID_SELECT} WHERE ${where.join(' AND ')} ORDER BY (b.deadline_at IS NULL), b.deadline_at DESC, b.id DESC`, args);
     res.json(rows.map((r) => {
       const d = parse(r.data);
@@ -333,8 +335,8 @@ const ACTIVE = ['draft', 'review', 'approved'];
 router.get('/summary', async (req, res) => {
   try {
     await assertCompany(req, req.query.company_id);
-    const own = req.user.role !== 'admin' ? ' AND b.created_by = ?' : '';
-    const args = req.user.role !== 'admin' ? [req.query.company_id, req.user.id] : [req.query.company_id];
+    const own = !hasBidManage(req.user) ? ' AND b.created_by = ?' : '';
+    const args = !hasBidManage(req.user) ? [req.query.company_id, req.user.id] : [req.query.company_id];
     const [upcoming] = await db.execute(
       `SELECT b.id, b.bid_number, b.kind, b.status, b.title, b.procuring_entity, DATE_FORMAT(b.deadline_at, '%Y-%m-%d %H:%i') AS deadline,
               TIMESTAMPDIFF(MINUTE, NOW(), b.deadline_at) AS minutes_left
@@ -369,7 +371,7 @@ router.get('/reports', async (req, res) => {
     await assertCompany(req, req.query.company_id);
     const where = ['b.company_id = ?'];
     const args = [req.query.company_id];
-    if (req.user.role !== 'admin') { where.push('b.created_by = ?'); args.push(req.user.id); }
+    if (!hasBidManage(req.user)) { where.push('b.created_by = ?'); args.push(req.user.id); }
     if (ymd(req.query.from)) { where.push('COALESCE(b.deadline_at, b.created_at) >= ?'); args.push(ymd(req.query.from)); }
     if (ymd(req.query.to)) { where.push('COALESCE(b.deadline_at, b.created_at) < ? + INTERVAL 1 DAY'); args.push(ymd(req.query.to)); }
     const [rows] = await db.execute(
@@ -662,6 +664,102 @@ router.post('/:id/specs-from-brochure', async (req, res) => {
   }
 });
 
+/* ----------------------------- Bid assistant ------------------------------ */
+
+async function assistantInputs(req, bid) {
+  const ai = await aiStatus(req.user);
+  if (!ai.available) throw new BidError('AI is not available right now.', 503);
+  const [[co]] = await db.execute('SELECT * FROM companies WHERE id = ?', [bid.company_id]);
+  const [[pr]] = await db.execute('SELECT data FROM bid_profiles WHERE company_id = ?', [bid.company_id]);
+  return { company: co || {}, profile: pr ? parse(pr.data) : {} };
+}
+
+// POST /api/bids/:id/ask — { question, history: [{ q, a }] } → { answer }.
+// Nothing is saved here; the page keeps the conversation in the bid.
+router.post('/:id/ask', async (req, res) => {
+  try {
+    const bid = await accessibleBid(req, req.params.id);
+    const question = String((req.body && req.body.question) || '').trim().slice(0, 2000);
+    if (!question) throw new BidError('Type a question first.');
+    const history = Array.isArray(req.body && req.body.history) ? req.body.history : [];
+    const { company, profile } = await assistantInputs(req, bid);
+    const answer = await askTender(req, bid, profile, company, question, history);
+    res.json({ answer });
+  } catch (error) {
+    sendError(res, error, 'Could not answer the question');
+  }
+});
+
+/** Earlier write-ups of one kind from the company's other bids (won bids first). */
+async function pastWriteups(req, bid, kind) {
+  const where = ['b.company_id = ?', 'b.id <> ?'];
+  const args = [bid.company_id, bid.id];
+  if (!hasBidManage(req.user)) { where.push('b.created_by = ?'); args.push(req.user.id); }
+  const [rows] = await db.execute(
+    `SELECT b.id, b.bid_number, b.title, b.status, b.data FROM bids b WHERE ${where.join(' AND ')} ORDER BY (b.status = 'won') DESC, b.id DESC LIMIT 200`,
+    args
+  );
+  const out = [];
+  for (const r of rows) {
+    for (const w of parse(r.data).writeups || []) {
+      if (!w || !w.text || (kind && w.kind !== kind)) continue;
+      out.push({ bid_id: r.id, bid_number: r.bid_number, bid_title: r.title, won: r.status === 'won', status: r.status, kind: w.kind, title: w.title, text: w.text, updated_at: w.updated_at || null });
+    }
+  }
+  return out;
+}
+
+// GET /api/bids/:id/past-writeups?kind= — reuse what we wrote for earlier bids.
+router.get('/:id/past-writeups', async (req, res) => {
+  try {
+    const bid = await accessibleBid(req, req.params.id);
+    const kind = req.query.kind && KINDS[req.query.kind] ? String(req.query.kind) : null;
+    res.json((await pastWriteups(req, bid, kind)).slice(0, 30));
+  } catch (error) {
+    sendError(res, error, 'Could not load earlier write-ups');
+  }
+});
+
+// POST /api/bids/:id/write — { kind, instructions } → { kind, title, text }.
+// The page adds the result to the bid's write-ups (and saves it).
+router.post('/:id/write', async (req, res) => {
+  try {
+    const bid = await accessibleBid(req, req.params.id);
+    const kind = KINDS[req.body && req.body.kind] ? String(req.body.kind) : 'custom';
+    const instructions = String((req.body && req.body.instructions) || '').slice(0, 2000);
+    const { company, profile } = await assistantInputs(req, bid);
+    const examples = kind === 'custom' ? [] : await pastWriteups(req, bid, kind);
+    const out = await writeForBid(req, bid, profile, company, { kind, instructions, examples });
+    res.json({ kind, ...out, reused: examples.slice(0, 2).map((e) => e.bid_number) });
+  } catch (error) {
+    sendError(res, error, 'Could not write this');
+  }
+});
+
+// POST /api/bids/:id/writeup-docx — { title, text } → Word file to download.
+router.post('/:id/writeup-docx', async (req, res) => {
+  try {
+    const bid = await accessibleBid(req, req.params.id);
+    const title = String((req.body && req.body.title) || 'Write-up').slice(0, 200);
+    const text = String((req.body && req.body.text) || '').slice(0, 300_000);
+    if (!text.trim()) throw new BidError('There is nothing to download yet.');
+    const t = bid.data.tender || {};
+    const [[pr]] = await db.execute('SELECT data FROM bid_profiles WHERE company_id = ?', [bid.company_id]);
+    const [[co]] = await db.execute('SELECT name FROM companies WHERE id = ?', [bid.company_id]);
+    const buf = textToDocx({
+      title, text,
+      subtitle: [t.title, t.reference_number].filter(Boolean).join(' — '),
+      company: (pr && parse(pr.data).legal_name) || (co && co.name) || '',
+    });
+    const name = `${[bid.bid_number, title].join('_').replace(/[^A-Za-z0-9_-]+/g, '_')}.docx`;
+    res.setHeader('Content-Type', DOCX);
+    res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
+    res.send(buf);
+  } catch (error) {
+    sendError(res, error, 'Could not make the Word file');
+  }
+});
+
 // POST /api/bids/:id/status — { status } draft | review | approved | submitted | won | lost | cancelled
 const STATUSES = ['draft', 'review', 'approved', 'submitted', 'won', 'lost', 'cancelled'];
 router.post('/:id/status', async (req, res) => {
@@ -669,7 +767,7 @@ router.post('/:id/status', async (req, res) => {
     const bid = await accessibleBid(req, req.params.id);
     const status = String((req.body && req.body.status) || '');
     if (!STATUSES.includes(status)) throw new BidError('Unknown status.');
-    if (status === 'approved' && req.user.role !== 'admin') throw new BidError('Only an admin can approve a bid.', 403);
+    if (status === 'approved' && !hasBidManage(req.user)) throw new BidError('Only an admin or a bid manager can approve a bid.', 403);
     const note = req.body && req.body.note ? String(req.body.note).trim().slice(0, 2000) : null;
     // Won / lost: keep the award details with the bid.
     if ((status === 'won' || status === 'lost') && req.body && req.body.result) {
@@ -704,7 +802,7 @@ router.post('/:id/status', async (req, res) => {
 router.post('/:id/duplicate', async (req, res) => {
   try {
     const bid = await accessibleBid(req, req.params.id);
-    const data = { ...bid.data, result: undefined, tender: { ...(bid.data.tender || {}), deadline: '', reference_number: '' } };
+    const data = { ...bid.data, result: undefined, qa: undefined, tender: { ...(bid.data.tender || {}), deadline: '', reference_number: '' } };
     const [r] = await db.execute(
       `INSERT INTO bids (company_id, created_by, bid_number, kind, status, title, procuring_entity, data)
        VALUES (?, ?, ?, ?, 'draft', ?, ?, ?)`,
@@ -717,7 +815,7 @@ router.post('/:id/duplicate', async (req, res) => {
 });
 
 // DELETE /api/bids/:id — admins; to Recently Deleted.
-router.delete('/:id', isAdmin, async (req, res) => {
+router.delete('/:id', canManageBids, async (req, res) => {
   try {
     const r = await moveToRecycleBin('bid', req.params.id, req);
     if (!r.affectedRows) return res.status(404).json({ error: 'Bid not found' });

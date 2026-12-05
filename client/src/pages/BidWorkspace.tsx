@@ -14,7 +14,8 @@ import {
 } from '../services/bidsApi';
 import { getLetterOptions, Signer } from '../services/lettersApi';
 import { ChecklistTab, OverviewTab, PricesTab, TechnicalTab, card, input, label, matchDocument } from '../components/Bid/BidTabs';
-import { BidFormContext, BidFormView, defaultCoverBody } from '../components/Bid/BidForms';
+import { BidFormContext, BidFormView, WriteupForm, defaultCoverBody } from '../components/Bid/BidForms';
+import { AskTab, BidSteps, WriteupsTab } from '../components/Bid/BidAssistant';
 import { checkBid } from '../utils/bidChecker';
 import WordFillCard from '../components/Bid/WordFillCard';
 import { ActivityTab, BrochureModal, ResultCard, ResultModal, StatusNoteModal } from '../components/Bid/BidActivity';
@@ -24,9 +25,11 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 const TABS = [
   { key: 'overview', label: 'Overview' },
+  { key: 'ask', label: 'Ask the tender' },
   { key: 'checklist', label: 'Checklist' },
   { key: 'prices', label: 'Prices' },
   { key: 'technical', label: 'Technical' },
+  { key: 'writeups', label: 'Write-ups' },
   { key: 'forms', label: 'Forms' },
   { key: 'check', label: 'Check & download' },
   { key: 'activity', label: 'Activity' },
@@ -92,7 +95,8 @@ const BidWorkspace: React.FC = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const { selectedCompany, companies } = useCompany();
-  const { user, isAdmin } = useAuth();
+  // Admins and bid managers run every bid (approve, delete); others their own.
+  const { user, canManageBids: isAdmin } = useAuth();
   const { theme } = useTheme();
   const [bid, setBid] = useState<Bid | null>(null);
   const [data, setData] = useState<BidData>({});
@@ -194,6 +198,7 @@ const BidWorkspace: React.FC = () => {
   const o = data.options || {};
   const setO = (patch: Partial<NonNullable<BidData['options']>>) => update((d) => ({ ...d, options: { ...(d.options || {}), ...patch } }));
   const forms = FORM_ORDER.filter((f) => (data.forms || []).includes(f));
+  const packWriteups = (data.writeups || []).filter((w) => w.in_pack && w.text.trim());
   const ctx: BidFormContext = {
     data, profile, bidNumber: bid.bid_number, signatureUrl,
     company: {
@@ -340,6 +345,8 @@ const BidWorkspace: React.FC = () => {
             <div className="mb-4 px-4 py-3 rounded-lg text-sm bg-gray-50 text-gray-700">AI reading is not available, so fill in the tender details below. Everything else (forms, checks and PDF) works the same.</div>
           )}
 
+          <BidSteps data={data} kind={data.kind || bid.kind} checks={checks} current={tab} primary={primary} onGo={(x) => setTab(x)} />
+
           {/* Tabs */}
           <div className="mb-4 flex gap-1 overflow-x-auto border-b border-gray-200">
             {TABS.filter((x) => x.key !== 'technical' || (data.kind || bid.kind) === 'tender' || (data.specs || []).length > 0).map((x) => {
@@ -439,6 +446,8 @@ const BidWorkspace: React.FC = () => {
           </fieldset>
 
           {tab === 'activity' && <ActivityTab bidId={bid.id} refreshKey={activityKey} primary={primary} />}
+          {tab === 'ask' && <AskTab bid={bid} data={data} update={update} primary={primary} canEdit={canEdit} userName={user?.name} />}
+          {tab === 'writeups' && <WriteupsTab bid={bid} data={data} update={update} primary={primary} canEdit={canEdit} userName={user?.name} />}
 
           {tab === 'check' && (
             <div className="space-y-5">
@@ -466,10 +475,10 @@ const BidWorkspace: React.FC = () => {
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    <button onClick={() => download(false)} disabled={!!busy || !forms.length} className={outline}>
+                    <button onClick={() => download(false)} disabled={!!busy || !(forms.length + packWriteups.length)} className={outline}>
                       {busy === 'forms' ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : <FileDown className="h-4 w-4 mr-1.5" />} Forms only
                     </button>
-                    <button onClick={() => download(true)} disabled={!!busy || !forms.length} className={`${btn} text-white`} style={{ backgroundColor: primary }}>
+                    <button onClick={() => download(true)} disabled={!!busy || !(forms.length + packWriteups.length)} className={`${btn} text-white`} style={{ backgroundColor: primary }}>
                       {busy === 'pack' ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : <Download className="h-4 w-4 mr-1.5" />} Download bid pack
                     </button>
                   </div>
@@ -495,11 +504,16 @@ const BidWorkspace: React.FC = () => {
               </div>
 
               <div>
-                <p className="text-sm font-medium text-gray-700 mb-2">Preview ({forms.length} form{forms.length === 1 ? '' : 's'})</p>
+                <p className="text-sm font-medium text-gray-700 mb-2">Preview ({forms.length} form{forms.length === 1 ? '' : 's'}{packWriteups.length ? `, ${packWriteups.length} write-up${packWriteups.length === 1 ? '' : 's'}` : ''})</p>
                 <div ref={previewRef} className="space-y-6">
                   {forms.map((f) => (
                     <div key={f} className="shadow-lg rounded-lg overflow-hidden bg-white">
                       <BidFormView form={f} ctx={ctx} />
+                    </div>
+                  ))}
+                  {packWriteups.map((w) => (
+                    <div key={w.id} className="shadow-lg rounded-lg overflow-hidden bg-white">
+                      <WriteupForm title={w.title} text={w.text} ctx={ctx} />
                     </div>
                   ))}
                 </div>

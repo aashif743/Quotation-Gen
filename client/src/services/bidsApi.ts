@@ -150,7 +150,54 @@ export interface BidData {
   options?: BidOptions;
   /** Award details recorded when the bid was won / not won. */
   result?: BidResult;
+  /** Long written parts of the bid (method statement, technical proposal …). */
+  writeups?: Writeup[];
+  /** Questions asked about the tender, with the AI's answers. */
+  qa?: TenderQA[];
 }
+
+export type WriteupKind = 'method_statement' | 'technical_proposal' | 'company_profile' | 'after_sales' | 'delivery_schedule' | 'clarification_letter' | 'custom';
+export interface Writeup {
+  id: string;
+  kind: WriteupKind;
+  title: string;
+  text: string;
+  /** Added to the bid pack PDF after the forms. */
+  in_pack: boolean;
+  updated_at?: string;
+  by?: string;
+}
+export interface TenderQA { q: string; a: string; at: string; by?: string }
+
+export const WRITEUP_KINDS: { kind: WriteupKind; title: string; hint: string; pack: boolean }[] = [
+  { kind: 'technical_proposal', title: 'Technical Proposal', hint: 'What we offer for each item and how we meet the requirements.', pack: true },
+  { kind: 'method_statement', title: 'Method Statement', hint: 'Approach, delivery plan, quality control and risks.', pack: true },
+  { kind: 'company_profile', title: 'Company Profile', hint: 'Who we are and our relevant experience, from the Bid Profile.', pack: true },
+  { kind: 'delivery_schedule', title: 'Delivery and Implementation Schedule', hint: 'Week-by-week plan that fits the delivery period.', pack: true },
+  { kind: 'after_sales', title: 'Warranty and After-Sales Service Plan', hint: 'Warranty, service, spare parts and training.', pack: true },
+  { kind: 'clarification_letter', title: 'Request for Clarification', hint: 'Questions to the buyer about unclear points — send before the deadline.', pack: false },
+  { kind: 'custom', title: 'Something else', hint: 'Describe what you need written.', pack: true },
+];
+
+export interface PastWriteup { bid_id: number; bid_number: string; bid_title?: string | null; won: boolean; status: BidStatus; kind: WriteupKind; title: string; text: string; updated_at?: string | null }
+
+export const askTender = async (id: number, question: string, history: { q: string; a: string }[]): Promise<string> =>
+  (await api.post(`/bids/${id}/ask`, { question, history })).data.answer;
+export const writeForBid = async (id: number, kind: WriteupKind, instructions: string): Promise<{ kind: WriteupKind; title: string; text: string; reused: string[] }> =>
+  (await api.post(`/bids/${id}/write`, { kind, instructions })).data;
+export const getPastWriteups = async (id: number, kind?: WriteupKind): Promise<PastWriteup[]> =>
+  (await api.get(`/bids/${id}/past-writeups`, { params: kind ? { kind } : {} })).data;
+export const downloadWriteupDocx = async (id: number, title: string, text: string, fileName: string) => {
+  const res = await api.post(`/bids/${id}/writeup-docx`, { title, text }, { responseType: 'blob' });
+  const url = URL.createObjectURL(res.data as Blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+};
 
 export interface Bid {
   id: number;

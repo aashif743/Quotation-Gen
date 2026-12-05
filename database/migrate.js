@@ -1617,6 +1617,14 @@ async function migrate() {
     `);
   } else { console.log('  • bid_events table already present, skipping.'); }
 
+  // 3zh. users.can_manage_bids (added 2026-12): a staff member who runs the
+  // company's tenders — sees every bid, edits the Bid Profile and document
+  // vault, and approves bids without an admin.
+  if (!(await columnExists('users', 'can_manage_bids'))) {
+    console.log('  • Adding `can_manage_bids` to users...');
+    await db.execute('ALTER TABLE `users` ADD COLUMN `can_manage_bids` TINYINT(1) NOT NULL DEFAULT 0');
+  } else { console.log('  • users.can_manage_bids already present, skipping.'); }
+
   // 4. Backfill created_by from each row's company owner so existing records
   //    are attributed to the user who originally owned the company.
   const [qBackfill] = await db.query(

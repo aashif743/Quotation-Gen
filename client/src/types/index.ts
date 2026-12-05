@@ -51,6 +51,8 @@ export interface User {
   is_super_admin?: boolean;
   // Grants a non-admin staff member access to the Attendance section only.
   can_manage_attendance?: boolean;
+  // Bid manager: runs tenders (all bids, Bid Profile, vault, approval) without being an admin.
+  can_manage_bids?: boolean;
   // False for an admin restricted from staff salaries / pay slips.
   can_access_payroll?: boolean;
   // Audit log access (super-admins always; others when granted).
@@ -204,6 +206,7 @@ export interface ManagedUser {
   email: string;
   role: UserRole;
   can_manage_attendance?: number | boolean;
+  can_manage_bids?: number | boolean;
   no_payroll_access?: number | boolean;
   // Switched off by an admin: payments / delivery notes.
   no_payment_access?: number | boolean;

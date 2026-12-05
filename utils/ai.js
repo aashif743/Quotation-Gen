@@ -196,6 +196,8 @@ async function runAi({ req, feature, tier = 'fast', system, content, tool, maxTo
     const usage = data.usage || {};
     const i = (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0);
     const o = usage.output_tokens || 0;
+    // Cached input: writing the cache costs 1.25×, reading it 0.1× the input price.
+    const billedIn = (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) * 1.25 + (usage.cache_read_input_tokens || 0) * 0.1;
     inTok += i; outTok += o;
     stop = data.stop_reason || '';
     if (tool) {
@@ -205,7 +207,7 @@ async function runAi({ req, feature, tier = 'fast', system, content, tool, maxTo
       result = (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('').trim() || null;
     }
     await logUsage({
-      ...base, input_tokens: i, output_tokens: o, cost_usd: (i * pin + o * pout) / 1e6,
+      ...base, input_tokens: i, output_tokens: o, cost_usd: (billedIn * pin + o * pout) / 1e6,
       status: result ? 'ok' : 'error', error: result ? null : `no_answer:${stop}`, duration_ms: Date.now() - started,
     });
     if (stop === 'refusal' || stop === 'max_tokens') break; // a retry would end the same way

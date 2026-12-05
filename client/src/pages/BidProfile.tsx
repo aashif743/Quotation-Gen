@@ -153,7 +153,7 @@ const DocumentModal: React.FC<{
 /** /bid-profile — the selected company's Bid Profile and document vault. */
 const BidProfilePage: React.FC = () => {
   const { selectedCompany } = useCompany();
-  const { isAdmin } = useAuth();
+  const { canManageBids: isAdmin } = useAuth();
   const { theme } = useTheme();
   const [profile, setProfile] = useState<Profile>({});
   const [savedJson, setSavedJson] = useState('');
@@ -205,7 +205,7 @@ const BidProfilePage: React.FC = () => {
   if (!selectedCompany) return <div className="text-center">Please select a company</div>;
   if (loading) return <div className="flex justify-center py-24 text-gray-400"><Loader2 className="animate-spin" size={30} /></div>;
   const primary = brandColorFor(selectedCompany.primary_color || '#4f46e5', theme === 'dark');
-  const ro = !isAdmin; // staff can read the profile, admins edit it
+  const ro = !isAdmin; // staff can read the profile; admins and bid managers edit it
   const field = (k: keyof Profile, l: string, ph = '', type = 'text') => (
     <div>
       <label className={label}>{l}</label>

@@ -21,6 +21,8 @@ const FEATURE_NAMES = {
   tender_read: 'Tender reading',
   tender_fill: 'Tender form filling',
   tender_specs: 'Brochure comparison',
+  tender_ask: 'Tender questions',
+  tender_write: 'Bid write-ups',
   test: 'Connection test',
 };
 
