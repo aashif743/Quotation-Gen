@@ -246,6 +246,8 @@ export interface Company {
   letterhead?: string | null;
   /** JSON phone / email / website for letters (other designs). */
   letter_details?: string | null;
+  /** Company stamp printed on bid documents (uploaded in Bid Profile). */
+  stamp_url?: string | null;
   default_terms_conditions?: string | null;
   created_at: string;
   updated_at: string;

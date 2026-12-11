@@ -177,6 +177,35 @@ router.delete('/documents/:docId', canManageBids, async (req, res) => {
   }
 });
 
+/* ------------------------------ Company stamp ----------------------------- */
+
+const stampUpload = uploader('stamps', 'stamp', 5, (f) => /^image\/(png|jpeg|webp)$/.test(f.mimetype));
+
+// POST /api/bids/stamp — multipart: file (PNG with a clear background is best) + company_id.
+router.post('/stamp', canManageBids, async (req, res) => {
+  try {
+    await run(stampUpload, req, res);
+    if (!req.file) throw new BidError('Choose a photo or scan of the stamp (PNG or JPEG).');
+    await assertCompany(req, req.body && req.body.company_id);
+    const url = `/uploads/stamps/${req.file.filename}`;
+    await db.execute('UPDATE companies SET stamp_url = ? WHERE id = ?', [url, req.body.company_id]);
+    res.json({ stamp_url: url });
+  } catch (error) {
+    sendError(res, error, 'Could not upload the stamp');
+  }
+});
+
+// DELETE /api/bids/stamp?company_id=X — stop using the stamp (the file is kept).
+router.delete('/stamp', canManageBids, async (req, res) => {
+  try {
+    await assertCompany(req, req.query.company_id);
+    await db.execute('UPDATE companies SET stamp_url = NULL WHERE id = ?', [req.query.company_id]);
+    res.json({ stamp_url: null });
+  } catch (error) {
+    sendError(res, error, 'Could not remove the stamp');
+  }
+});
+
 /* ---------------------------------- Bids ---------------------------------- */
 
 const BID_SELECT = `

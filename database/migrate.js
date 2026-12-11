@@ -1625,6 +1625,13 @@ async function migrate() {
     await db.execute('ALTER TABLE `users` ADD COLUMN `can_manage_bids` TINYINT(1) NOT NULL DEFAULT 0');
   } else { console.log('  • users.can_manage_bids already present, skipping.'); }
 
+  // 3zi. companies.stamp_url (added 2026-12): the company stamp printed on
+  // bid documents (on the pages the user chooses).
+  if (!(await columnExists('companies', 'stamp_url'))) {
+    console.log('  • Adding `stamp_url` to companies...');
+    await db.execute('ALTER TABLE `companies` ADD COLUMN `stamp_url` VARCHAR(255) NULL');
+  } else { console.log('  • companies.stamp_url already present, skipping.'); }
+
   // 4. Backfill created_by from each row's company owner so existing records
   //    are attributed to the user who originally owned the company.
   const [qBackfill] = await db.query(

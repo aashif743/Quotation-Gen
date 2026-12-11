@@ -77,6 +77,16 @@ export const fmtLetterDate = (d?: string) => {
 };
 
 const SANS = "'Segoe UI', Helvetica, Arial, sans-serif";
+
+/**
+ * On-screen preview of the company stamp over a signature. Not captured in the
+ * PDF (data-html2canvas-ignore) — the bid pack stamps the real PDF page at the
+ * same place, so the stamp is sharp and its colour true.
+ */
+export const STAMP_PREVIEW: React.CSSProperties = {
+  position: 'absolute', left: 120, top: -18, width: 112, height: 112, objectFit: 'contain',
+  transform: 'rotate(-6deg)', mixBlendMode: 'multiply', opacity: 0.92, pointerEvents: 'none',
+};
 const SERIF = "Georgia, 'Times New Roman', serif";
 
 /**
@@ -117,9 +127,11 @@ const Body: React.FC<{ text: string; justify: boolean }> = ({ text, justify }) =
   return <>{out}</>;
 };
 
-const LetterDocument: React.FC<{ data: LetterDocData; company: LetterDocCompany; rootClassName?: string }> = ({
-  data, company, rootClassName = '',
-}) => {
+/**
+ * The company's letterhead (header and footer) and theme, in the company's
+ * document design. Used by letters and by every page of a bid pack.
+ */
+export function letterheadParts(company: LetterDocCompany) {
   const template = company.template || 'classic';
   const isSupreme = template === 'supreme';
   const lh = parseLetterhead(company.letterhead);
@@ -338,25 +350,42 @@ const LetterDocument: React.FC<{ data: LetterDocData; company: LetterDocCompany;
     );
   }
 
+  // Padding around the header / footer when they are shown on their own
+  // (bid pack pages): designs whose header runs edge to edge have none at the top.
+  const fullBleed = ['bold', 'executive', 'gradient'].includes(template);
+  const headerPad = isSupreme ? '0' : fullBleed ? '0 60px' : '40px 60px 0';
+  const footerPad = isSupreme ? '0' : '0 60px 22px';
+  /** A coloured bar down the left edge of every page (Corporate design). */
+  const sideBar = template === 'corporate' ? primary : null;
+  return { template, isSupreme, primary, accent, onPrimary, font, ink, displayName, header, footer, pad, headerPad, footerPad, sideBar };
+}
+
+const LetterDocument: React.FC<{ data: LetterDocData; company: LetterDocCompany; rootClassName?: string; bare?: boolean; stampPreviewUrl?: string | null }> = ({
+  data, company, rootClassName = '', bare = false, stampPreviewUrl = null,
+}) => {
+  const { template, isSupreme, primary, font, ink, displayName, header, footer, pad } = letterheadParts(company);
+
   /* --------------------------------- letter -------------------------------- */
   const recipient = [data.recipient_name, data.recipient_title, data.recipient_company, ...lines(data.recipient_address)].filter(Boolean) as string[];
   const showSig = data.show_signature !== false && data.show_signature !== 0;
-  const inner = isSupreme ? '22px 60px 0 64px' : '0';
+  const inner = bare ? '0' : isSupreme ? '22px 60px 0 64px' : '0';
 
   return (
     <div
       className={rootClassName}
       style={{
-        position: 'relative', background: '#fff', color: ink, width: '100%', aspectRatio: '210 / 297', boxSizing: 'border-box',
-        padding: pad, display: 'flex', flexDirection: 'column', fontFamily: font, fontSize: 13.5, lineHeight: 1.6,
-        ...(template === 'corporate' ? { borderLeft: `8px solid ${primary}` } : {}),
+        position: 'relative', background: '#fff', color: ink, width: '100%', boxSizing: 'border-box',
+        // Bare: the letter only — a bid pack page adds the letterhead itself.
+        ...(bare ? { padding: '4px 60px 18px' } : { aspectRatio: '210 / 297', padding: pad }),
+        display: 'flex', flexDirection: 'column', fontFamily: font, fontSize: 13.5, lineHeight: 1.6,
+        ...(template === 'corporate' && !bare ? { borderLeft: `8px solid ${primary}` } : {}),
       }}
     >
-      <div data-pdf-keep>{header}</div>
+      {!bare && <div data-pdf-keep>{header}</div>}
 
       <div style={{ padding: inner, flex: 1, display: 'flex', flexDirection: 'column' }}>
         {/* Reference + date */}
-        <div style={{ marginTop: 28, display: 'flex', justifyContent: 'space-between', gap: 24, fontSize: 13 }} data-pdf-keep>
+        <div style={{ marginTop: bare ? 6 : 28, display: 'flex', justifyContent: 'space-between', gap: 24, fontSize: 13 }} data-pdf-keep>
           <div>
             {data.letter_number && <div><span style={{ color: '#6b7280' }}>Our Ref: </span><strong>{data.letter_number}</strong></div>}
             {data.reference && <div><span style={{ color: '#6b7280' }}>Your Ref: </span>{data.reference}</div>}
@@ -390,7 +419,8 @@ const LetterDocument: React.FC<{ data: LetterDocData; company: LetterDocCompany;
         {/* Closing + signature */}
         <div style={{ marginTop: 10 }} data-pdf-keep>
           <div>{data.closing || 'Yours faithfully,'}</div>
-          <div style={{ height: 70, display: 'flex', alignItems: 'flex-end', margin: '4px 0 2px' }}>
+          <div data-stamp-anchor style={{ height: 70, width: 260, position: 'relative', display: 'flex', alignItems: 'flex-end', margin: '4px 0 2px' }}>
+            {stampPreviewUrl && <img src={stampPreviewUrl} alt="" data-html2canvas-ignore="true" style={STAMP_PREVIEW} />}
             {showSig && data.signature_url && (
               <img src={data.signature_url} alt="Signature" crossOrigin="anonymous" style={{ maxHeight: 66, maxWidth: 220, objectFit: 'contain', display: 'block' }} />
             )}
@@ -408,9 +438,11 @@ const LetterDocument: React.FC<{ data: LetterDocData; company: LetterDocCompany;
           </div>
         )}
 
-        <div style={{ marginTop: 'auto', paddingTop: 24, ...(isSupreme ? { margin: 'auto -60px 0 -64px' } : {}) }} data-pdf-keep>
-          {footer}
-        </div>
+        {!bare && (
+          <div style={{ marginTop: 'auto', paddingTop: 24, ...(isSupreme ? { margin: 'auto -60px 0 -64px' } : {}) }} data-pdf-keep>
+            {footer}
+          </div>
+        )}
       </div>
     </div>
   );

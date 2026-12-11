@@ -12,8 +12,9 @@ async function waitForImages(element: HTMLElement): Promise<void> {
   const imgs = Array.from(element.querySelectorAll('img'));
   await Promise.all(
     imgs.map((img) => {
-      // `complete` is true for cached or already-decoded images.
-      if (img.complete && img.naturalWidth > 0) return Promise.resolve();
+      // `complete` is true once an image has loaded — or has already failed
+      // (a missing logo): either way there is nothing more to wait for.
+      if (img.complete) return Promise.resolve();
       return new Promise<void>((resolve) => {
         const done = () => resolve();
         img.addEventListener('load', done, { once: true });
@@ -23,7 +24,8 @@ async function waitForImages(element: HTMLElement): Promise<void> {
     })
   );
   // Wait one more animation frame so the browser has laid out the final size.
-  await new Promise<void>((r) => requestAnimationFrame(() => r()));
+  // (A background tab gets no animation frames, so don't wait more than a moment.)
+  await new Promise<void>((r) => { requestAnimationFrame(() => r()); setTimeout(r, 120); });
 }
 
 /**
@@ -45,7 +47,29 @@ async function saveElementAsPdf(element: HTMLElement, filename: string): Promise
  * Capture the given DOM element as a multi-page A4 PDF and return it (without
  * saving), e.g. to merge several documents into one file.
  */
-export async function buildElementPdf(element: HTMLElement): Promise<jsPDF> {
+export interface PdfSliceLayout {
+  /** Canvas pixels per CSS pixel of the captured element. */
+  scale: number;
+  /** Canvas pixels per mm of the output page. */
+  pxPerMm: number;
+  /** Each output page: the canvas rows [from, to) it shows, drawn `top` px below the page top. */
+  pages: { from: number; to: number; top: number }[];
+  /** Signature spots (`[data-stamp-anchor]`) as captured, in CSS px from the element's top-left. */
+  anchors?: { x: number; y: number; w: number; h: number; cssWidth: number }[];
+}
+
+/**
+ * Options (all optional): `pageHeightMm` — height of each output page (210 mm
+ * wide), default A4 297; used by the bid pack, whose pages are the space
+ * between the company letterhead's header and footer. `marginMm` — white
+ * margin at the top of continuation pages and the bottom of every page,
+ * default 12. `layout` — filled in with where each page was cut.
+ */
+export async function buildElementPdf(
+  element: HTMLElement,
+  opts: { pageHeightMm?: number; marginMm?: number; layout?: PdfSliceLayout } = {},
+): Promise<jsPDF> {
+  const PAGE_H_MM = opts.pageHeightMm || 297;
   // Make sure every image (especially the company logo) is fully loaded
   // first — otherwise the captured height varies per company.
   await waitForImages(element);
@@ -67,7 +91,7 @@ export async function buildElementPdf(element: HTMLElement): Promise<jsPDF> {
   // minimum capture height so short documents still fill a full A4 page.
   // Floor (not ceil) so the captured canvas, once scaled, matches the
   // per-page pixel count exactly — avoids a 1-pixel phantom second page.
-  const singlePageHeightPx = Math.floor(captureWidth * 297 / 210);
+  const singlePageHeightPx = Math.floor(captureWidth * PAGE_H_MM / 210);
   // For long documents the on-screen element is clipped (the doc root uses
   // `overflow-hidden` + `aspect-ratio`), so `rect.height` reports a single A4
   // page even when there are many items. `scrollHeight` is the natural content
@@ -128,6 +152,13 @@ export async function buildElementPdf(element: HTMLElement): Promise<jsPDF> {
       safeBreakYs = collectSafeBreakPoints(root, CAPTURE_SCALE);
       keepRanges = collectKeepRanges(root, CAPTURE_SCALE);
       contentEnd = collectContentEnd(root, CAPTURE_SCALE);
+      if (opts.layout) {
+        const box = root.getBoundingClientRect();
+        opts.layout.anchors = Array.from(root.querySelectorAll<HTMLElement>('[data-stamp-anchor]')).map((a) => {
+          const r = a.getBoundingClientRect();
+          return { x: r.left - box.left, y: r.top - box.top, w: r.width, h: r.height, cssWidth: box.width };
+        });
+      }
     },
   });
   element.removeAttribute('data-pdf-root');
@@ -135,7 +166,7 @@ export async function buildElementPdf(element: HTMLElement): Promise<jsPDF> {
   // `compress: true` zlib-compresses the PDF streams (text, fonts, embedded
   // objects). Combined with JPEG-compressed images below, this brings a single
   // page from ~13 MB (uncompressed PNG) down to a few hundred KB.
-  const pdf = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4', compress: true });
+  const pdf = new jsPDF({ orientation: 'p', unit: 'mm', format: PAGE_H_MM === 297 ? 'a4' : [210, PAGE_H_MM], compress: true });
   const pageWidthMm = pdf.internal.pageSize.getWidth();   // 210mm
   const pageHeightMm = pdf.internal.pageSize.getHeight(); // 297mm
 
@@ -153,8 +184,16 @@ export async function buildElementPdf(element: HTMLElement): Promise<jsPDF> {
   // extra page at the end.
   const HEIGHT_TOLERANCE_PX = 8;
 
+  if (opts.layout) {
+    opts.layout.anchors = opts.layout.anchors || [];
+    opts.layout.scale = CAPTURE_SCALE;
+    opts.layout.pxPerMm = pxPerMm;
+    opts.layout.pages = [];
+  }
+
   // Single-page fast path: no slicing needed.
   if (canvas.height <= pageHeightPx + HEIGHT_TOLERANCE_PX) {
+    opts.layout?.pages.push({ from: 0, to: canvas.height, top: 0 });
     const heightMm = canvas.height / pxPerMm;
     pdf.addImage(
       canvas.toDataURL('image/jpeg', JPEG_QUALITY),
@@ -208,7 +247,7 @@ export async function buildElementPdf(element: HTMLElement): Promise<jsPDF> {
   // text never runs to the paper edge. The content slice for a page is the page
   // height minus those margins, and its cut is snapped to the nearest safe break
   // point so a line of text / table row is never split between two pages.
-  const MARGIN_PX = Math.round(12 * pxPerMm);
+  const MARGIN_PX = Math.round((opts.marginMm ?? 12) * pxPerMm);
   let offsetPx = 0;
   let pageIndex = 0;
   while (canvas.height - offsetPx > HEIGHT_TOLERANCE_PX) {
@@ -286,7 +325,8 @@ export async function buildElementPdf(element: HTMLElement): Promise<jsPDF> {
       0, topMargin, canvas.width, sliceHeightPx
     );
 
-    if (pageIndex > 0) pdf.addPage();
+    opts.layout?.pages.push({ from: offsetPx, to: sliceEnd, top: topMargin });
+    if (pageIndex > 0) pdf.addPage(PAGE_H_MM === 297 ? 'a4' : [210, PAGE_H_MM], 'p');
     pdf.addImage(
       page.toDataURL('image/jpeg', JPEG_QUALITY),
       'JPEG',

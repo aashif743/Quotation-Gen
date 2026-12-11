@@ -3,6 +3,7 @@ import {
   Save, Loader2, AlertCircle, CheckCircle2, Plus, Trash2, Upload, FileText, Building2, PenLine, Landmark,
   Users, Briefcase, FolderLock, ExternalLink, Pencil, X, ShieldCheck,
 } from 'lucide-react';
+import StampCard from '../components/Bid/StampCard';
 import { useCompany } from '../context/CompanyContext';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
@@ -152,7 +153,8 @@ const DocumentModal: React.FC<{
 
 /** /bid-profile — the selected company's Bid Profile and document vault. */
 const BidProfilePage: React.FC = () => {
-  const { selectedCompany } = useCompany();
+  const { selectedCompany, loadCompanies } = useCompany();
+  const [stamp, setStamp] = useState<{ id: number; url: string | null } | null>(null);
   const { canManageBids: isAdmin } = useAuth();
   const { theme } = useTheme();
   const [profile, setProfile] = useState<Profile>({});
@@ -361,6 +363,10 @@ const BidProfilePage: React.FC = () => {
           />
         </fieldset>
       </div>
+
+      {/* Company stamp (printed on bid documents) */}
+      <StampCard companyId={selectedCompany.id} stampUrl={stamp && stamp.id === selectedCompany.id ? stamp.url : selectedCompany.stamp_url} canManage={isAdmin}
+        onChange={(url) => { setStamp({ id: selectedCompany.id, url }); loadCompanies().catch(() => {}); }} />
 
       {/* Vault */}
       <div className={card}>

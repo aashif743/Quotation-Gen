@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft, Loader2, AlertCircle, CheckCircle2, AlertTriangle, Sparkles, Download, Copy, Trash2, Clock,
-  ShieldCheck, Send, Trophy, XCircle, RotateCcw, Plus, RefreshCw, FileDown, CalendarPlus, MessageSquareWarning,
+  ShieldCheck, Send, Trophy, XCircle, RotateCcw, Plus, RefreshCw, FileDown, CalendarPlus, MessageSquareWarning, Eye, Palette,
 } from 'lucide-react';
 import { useCompany } from '../context/CompanyContext';
 import { useAuth } from '../context/AuthContext';
@@ -19,7 +19,9 @@ import { AskTab, BidSteps, WriteupsTab } from '../components/Bid/BidAssistant';
 import { checkBid } from '../utils/bidChecker';
 import WordFillCard from '../components/Bid/WordFillCard';
 import { ActivityTab, BrochureModal, ResultCard, ResultModal, StatusNoteModal } from '../components/Bid/BidActivity';
-import { buildBidPack, downloadPdf } from '../utils/bidPack';
+import { PackSection, buildBidPack, downloadPdf, showPdf } from '../utils/bidPack';
+import { letterheadParts } from '../components/Letter/LetterDocument';
+import StampCard from '../components/Bid/StampCard';
 import { pdfFileSegment } from '../utils/pdfGenerator';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
@@ -66,7 +68,10 @@ function withDefaults(data: BidData, profile: BidProfile, docs: BidDocument[]): 
   const next: BidData = {
     ...data,
     checklist,
-    forms: data.forms && data.forms.length ? data.forms : isRfq ? ['cover_letter', 'quotation'] : ['cover_letter', 'bid_submission_sheet', 'price_schedule', 'technical_compliance'],
+    // A designed cover page goes in front of every new tender's pack.
+    forms: data.forms && data.forms.length
+      ? (isRfq || data.forms.includes('cover_page') ? data.forms : ['cover_page', ...data.forms])
+      : isRfq ? ['cover_letter', 'quotation'] : ['cover_page', 'cover_letter', 'bid_submission_sheet', 'price_schedule', 'technical_compliance'],
     options: {
       bid_date: todayIso(),
       validity_days: Math.max(Number(t.validity_days) || 0, Number(profile.validity_days) || 0) || 90,
@@ -94,7 +99,7 @@ function withDefaults(data: BidData, profile: BidProfile, docs: BidDocument[]): 
 const BidWorkspace: React.FC = () => {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { selectedCompany, companies } = useCompany();
+  const { selectedCompany, companies, loadCompanies } = useCompany();
   // Admins and bid managers run every bid (approve, delete); others their own.
   const { user, canManageBids: isAdmin } = useAuth();
   const { theme } = useTheme();
@@ -112,6 +117,8 @@ const BidWorkspace: React.FC = () => {
   const [packProblems, setPackProblems] = useState<string[]>([]);
   const [dialog, setDialog] = useState<'' | 'review' | 'changes' | 'approved' | 'won' | 'lost' | 'brochure'>('');
   const [activityKey, setActivityKey] = useState(0);
+  // The company stamp (uploaded in Bid Profile or here); undefined = use the company's.
+  const [stampOverride, setStampOverride] = useState<string | null | undefined>(undefined);
   const dirtyRef = useRef(false);
   const dataRef = useRef<BidData>({});
   dataRef.current = data;
@@ -199,6 +206,28 @@ const BidWorkspace: React.FC = () => {
   const setO = (patch: Partial<NonNullable<BidData['options']>>) => update((d) => ({ ...d, options: { ...(d.options || {}), ...patch } }));
   const forms = FORM_ORDER.filter((f) => (data.forms || []).includes(f));
   const packWriteups = (data.writeups || []).filter((w) => w.in_pack && w.text.trim());
+  const lh = letterheadParts(company as any);
+  const stampUrl = stampOverride !== undefined ? stampOverride : (company.stamp_url || null);
+  const stampMode = stampUrl ? (o.stamp?.mode || 'all') : 'none';
+  const stampSections = o.stamp?.sections || [];
+  const stampOn = (key: string) => !!stampUrl && (stampMode === 'all' || (stampMode === 'some' && stampSections.includes(key)));
+  const packSections: { key: string; title: string }[] = [
+    ...forms.map((f) => ({ key: f, title: FORM_LABELS[f] || f })),
+    ...packWriteups.map((w) => ({ key: `writeup:${w.id}`, title: w.title })),
+    ...((o.attachments || []).length ? [{ key: 'annexes', title: 'Attached documents (annexes)' }] : []),
+  ];
+  /** One preview page: letterhead header, the form, letterhead footer — as in the PDF. */
+  const sheet = (key: string, title: string, body: React.ReactNode, anchorless: boolean) => (
+    <div key={key} data-section={key} data-title={title} className="shadow-lg rounded-lg bg-white relative flex flex-col" style={{ aspectRatio: '210 / 297' }}>
+      <div data-lh="header" style={{ padding: lh.headerPad, background: '#fff', borderRadius: '8px 8px 0 0', overflow: 'hidden' }}>{lh.header}</div>
+      {body}
+      <div data-lh="footer" style={{ padding: lh.footerPad, marginTop: 'auto', background: '#fff', borderRadius: '0 0 8px 8px', overflow: 'hidden' }}>{lh.footer}</div>
+      {lh.sideBar && <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 8, background: lh.sideBar, borderRadius: '8px 0 0 8px' }} />}
+      {anchorless && stampOn(key) && (
+        <img src={stampUrl!} alt="" style={{ position: 'absolute', right: 60, bottom: 90, width: 112, transform: 'rotate(-6deg)', mixBlendMode: 'multiply', opacity: 0.92, pointerEvents: 'none' }} />
+      )}
+    </div>
+  );
   const ctx: BidFormContext = {
     data, profile, bidNumber: bid.bid_number, signatureUrl,
     company: {
@@ -238,20 +267,42 @@ const BidWorkspace: React.FC = () => {
     try { await deleteBid(bid.id); navigate('/tenders'); } catch (e: any) { setError(e?.response?.data?.error || 'Could not delete.'); }
   };
 
-  const download = async (withAnnexes: boolean) => {
+  const download = async (withAnnexes: boolean, preview = false) => {
     if (!previewRef.current) return;
-    setBusy(withAnnexes ? 'pack' : 'forms');
+    // Open the tab now (on the click) so the browser doesn't block it.
+    const win = preview ? window.open('', '_blank') : null;
+    if (win) win.document.write('<p style="font-family:sans-serif;color:#555;padding:24px">Preparing the bid pack…</p>');
+    setBusy(preview ? 'preview' : withAnnexes ? 'pack' : 'forms');
     setPackProblems([]);
     setError('');
     try {
-      const els = Array.from(previewRef.current.querySelectorAll<HTMLElement>(':scope > div > .bid-form'));
+      const root = previewRef.current;
+      const sections: PackSection[] = Array.from(root.querySelectorAll<HTMLElement>(':scope > [data-section]'))
+        .map((el) => ({ key: el.dataset.section || '', title: el.dataset.title || '', element: el.querySelector<HTMLElement>('.bid-form')! }))
+        .filter((s) => !!s.element);
+      const header = root.querySelector<HTMLElement>('[data-lh="header"]');
+      const footer = root.querySelector<HTMLElement>('[data-lh="footer"]');
       const atts = withAnnexes ? (o.attachments || []).map((aid) => docs.find((d) => d.id === aid)).filter((d): d is BidDocument => !!d) : [];
-      const { bytes, problems } = await buildBidPack({ formElements: els, attachments: atts, companyName: profile.legal_name || company.name || '', onProgress: setProgress });
+      const { bytes, problems } = await buildBidPack({
+        sections,
+        letterhead: header && footer ? { header, footer, primary: lh.primary, sideBar: lh.sideBar, serif: /serif/i.test(lh.font) && !/sans-serif/i.test(lh.font) } : null,
+        attachments: atts,
+        companyName: profile.legal_name || company.name || '',
+        footerText: [bid.bid_number, t.reference_number].filter(Boolean).join('  ·  '),
+        contents: o.contents !== false,
+        stamp: stampUrl && stampMode !== 'none' ? { url: stampUrl, all: stampMode === 'all', sections: stampSections } : null,
+        onProgress: setProgress,
+      });
       setPackProblems(problems);
-      const name = [bid.bid_number, t.reference_number || t.title].filter(Boolean).map((s) => pdfFileSegment(String(s))).join('_');
-      downloadPdf(bytes, `${name || 'Bid'}${withAnnexes ? '' : '_forms'}.pdf`);
+      if (preview) {
+        showPdf(bytes, win);
+      } else {
+        const name = [bid.bid_number, t.reference_number || t.title].filter(Boolean).map((s) => pdfFileSegment(String(s))).join('_');
+        downloadPdf(bytes, `${name || 'Bid'}${withAnnexes ? '' : '_forms'}.pdf`);
+      }
     } catch (e) {
       console.error(e);
+      if (win) win.close();
       setError('Could not build the PDF. Please try again.');
     } finally {
       setBusy('');
@@ -466,6 +517,62 @@ const BidWorkspace: React.FC = () => {
                 onFilled={(b) => setBid((old) => (old ? { ...old, ...b, data: old.data } : b))}
               />
               <div className={card}>
+                <h3 className="text-base font-semibold text-gray-900 flex items-center gap-2"><Palette className="h-5 w-5" style={{ color: primary }} /> Design & stamp</h3>
+                <p className="text-sm text-gray-500 mt-0.5 mb-4">
+                  Every page carries {company.name ? `${company.name}’s` : 'the company'} letterhead in its <span className="capitalize">{lh.template}</span> design and colours, with page numbers.
+                  {user?.role === 'admin' && ' The design is changed in Settings.'}
+                </p>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  <div className="space-y-3">
+                    {forms.includes('cover_page') && (
+                      <>
+                        <label className="flex items-center gap-2 text-sm text-gray-700">
+                          <input type="checkbox" checked={o.contents !== false} disabled={!canEdit} onChange={(e) => setO({ contents: e.target.checked })} className="h-4 w-4 rounded" />
+                          Contents page after the cover page
+                        </label>
+                        <div className="flex items-center gap-2 text-sm text-gray-700">
+                          Cover page marked
+                          <select value={o.copy_label || 'ORIGINAL'} disabled={!canEdit} onChange={(e) => setO({ copy_label: e.target.value })} className="border border-gray-300 rounded-lg px-2 py-1 text-sm">
+                            {['ORIGINAL', 'COPY', 'DUPLICATE'].map((x) => <option key={x} value={x}>{x.charAt(0) + x.slice(1).toLowerCase()}</option>)}
+                          </select>
+                        </div>
+                      </>
+                    )}
+                    {!forms.includes('cover_page') && (
+                      <button type="button" disabled={!canEdit} onClick={() => update((d) => ({ ...d, forms: ['cover_page', ...(d.forms || [])] }))} className="text-sm underline text-gray-600">Add a designed cover page and contents page</button>
+                    )}
+                    <StampCard compact companyId={bid.company_id} stampUrl={stampUrl} canManage={isAdmin}
+                      onChange={(url) => { setStampOverride(url); loadCompanies().catch(() => {}); }} />
+                  </div>
+                  {stampUrl && (
+                    <div>
+                      <p className="text-sm font-medium text-gray-700 mb-2">Stamp on</p>
+                      <div className="flex flex-wrap gap-2 mb-3">
+                        {([['all', 'All pages'], ['some', 'Chosen pages'], ['none', 'No stamp']] as const).map(([m, l]) => (
+                          <button key={m} type="button" disabled={!canEdit}
+                            onClick={() => setO({ stamp: { mode: m, sections: m === 'some' && !stampSections.length ? packSections.filter((s) => s.key !== 'cover_page' && s.key !== 'annexes').map((s) => s.key) : stampSections } })}
+                            className={`px-3 py-1.5 rounded-lg text-sm border ${stampMode === m ? 'text-white border-transparent' : 'border-gray-300 text-gray-700 hover:bg-gray-50'}`}
+                            style={stampMode === m ? { backgroundColor: primary } : undefined}>{l}</button>
+                        ))}
+                      </div>
+                      {stampMode === 'some' && (
+                        <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+                          {packSections.map((s) => (
+                            <label key={s.key} className="flex items-center gap-2 text-sm text-gray-700">
+                              <input type="checkbox" disabled={!canEdit} checked={stampSections.includes(s.key)}
+                                onChange={(e) => setO({ stamp: { mode: 'some', sections: e.target.checked ? [...stampSections, s.key] : stampSections.filter((x) => x !== s.key) } })}
+                                className="h-4 w-4 rounded" />
+                              {s.title}
+                            </label>
+                          ))}
+                        </div>
+                      )}
+                      <p className="text-xs text-gray-400 mt-2">The stamp goes over the signature on pages that have one, otherwise at the bottom right. Attached documents are stamped in the corner.</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className={card}>
                 <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
                   <div>
                     <h3 className="text-base font-semibold text-gray-900">Bid check</h3>
@@ -475,6 +582,9 @@ const BidWorkspace: React.FC = () => {
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
+                    <button onClick={() => download(true, true)} disabled={!!busy || !(forms.length + packWriteups.length)} className={outline} title="Open the finished bid pack in a new tab">
+                      {busy === 'preview' ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : <Eye className="h-4 w-4 mr-1.5" />} Preview PDF
+                    </button>
                     <button onClick={() => download(false)} disabled={!!busy || !(forms.length + packWriteups.length)} className={outline}>
                       {busy === 'forms' ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : <FileDown className="h-4 w-4 mr-1.5" />} Forms only
                     </button>
@@ -504,18 +614,11 @@ const BidWorkspace: React.FC = () => {
               </div>
 
               <div>
+                <p className="text-xs text-gray-400 mb-1">In the PDF the letterhead and page numbers repeat on every page, and long forms run on to more pages.</p>
                 <p className="text-sm font-medium text-gray-700 mb-2">Preview ({forms.length} form{forms.length === 1 ? '' : 's'}{packWriteups.length ? `, ${packWriteups.length} write-up${packWriteups.length === 1 ? '' : 's'}` : ''})</p>
                 <div ref={previewRef} className="space-y-6">
-                  {forms.map((f) => (
-                    <div key={f} className="shadow-lg rounded-lg overflow-hidden bg-white">
-                      <BidFormView form={f} ctx={ctx} />
-                    </div>
-                  ))}
-                  {packWriteups.map((w) => (
-                    <div key={w.id} className="shadow-lg rounded-lg overflow-hidden bg-white">
-                      <WriteupForm title={w.title} text={w.text} ctx={ctx} />
-                    </div>
-                  ))}
+                  {forms.map((f) => sheet(f, FORM_LABELS[f] || f, <BidFormView form={f} ctx={{ ...ctx, stampUrl: stampOn(f) ? stampUrl : null }} />, false))}
+                  {packWriteups.map((w) => sheet(`writeup:${w.id}`, w.title, <WriteupForm title={w.title} text={w.text} ctx={ctx} />, true))}
                 </div>
               </div>
             </div>

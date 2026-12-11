@@ -79,6 +79,16 @@ export const updateBidDocument = async (id: number, meta: { doc_type: string; ti
   (await api.put(`/bids/documents/${id}`, meta)).data as BidDocument;
 export const deleteBidDocument = async (id: number) => { await api.delete(`/bids/documents/${id}`); };
 
+/* ------------------------------ Company stamp ----------------------------- */
+
+export const uploadStamp = async (companyId: number, file: File): Promise<string> => {
+  const fd = new FormData();
+  fd.append('company_id', String(companyId));
+  fd.append('file', file);
+  return (await api.post('/bids/stamp', fd)).data.stamp_url;
+};
+export const removeStamp = async (companyId: number) => { await api.delete('/bids/stamp', { params: { company_id: companyId } }); };
+
 /* ---------------------------------- Bids ---------------------------------- */
 
 export type BidKind = 'tender' | 'rfq';
@@ -138,6 +148,12 @@ export interface BidOptions {
   cover_body?: string;
   /** Vault documents attached to the bid pack, in order. */
   attachments?: number[];
+  /** Company stamp: on all pages, on the chosen documents only, or none. */
+  stamp?: { mode: 'all' | 'some' | 'none'; sections?: string[] };
+  /** Contents page after the cover page (default on). */
+  contents?: boolean;
+  /** Marking on the cover page, e.g. ORIGINAL or COPY. */
+  copy_label?: string;
 }
 
 export interface BidData {
@@ -328,6 +344,7 @@ export const DOC_TYPE_LABELS: Record<string, string> = {
 };
 
 export const FORM_LABELS: Record<string, string> = {
+  cover_page: 'Cover page',
   cover_letter: 'Cover letter',
   bid_submission_sheet: 'Bid Submission Sheet',
   price_schedule: 'Price Schedule',
