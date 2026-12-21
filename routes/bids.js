@@ -206,6 +206,74 @@ router.delete('/stamp', canManageBids, async (req, res) => {
   }
 });
 
+/* ---------------------------- Saved signatures ---------------------------- */
+
+const signatureUpload = uploader('signatures', 'company-sig', 5, (f) => /^image\/(png|jpeg|webp)$/.test(f.mimetype));
+const SIG_SELECT = 'SELECT id, company_id, name, title, image_url, created_at FROM company_signatures';
+const ownSignature = async (req, id) => {
+  const [[s]] = await db.query(`${SIG_SELECT} WHERE id = ?`, [id]);
+  if (!s) throw new BidError('Signature not found.', 404);
+  await assertCompany(req, s.company_id);
+  return s;
+};
+
+// GET /api/bids/signatures?company_id=X — everyone who works on the company's bids.
+router.get('/signatures', async (req, res) => {
+  try {
+    await assertCompany(req, req.query.company_id);
+    const [rows] = await db.query(`${SIG_SELECT} WHERE company_id = ? ORDER BY name, id`, [req.query.company_id]);
+    res.json(rows);
+  } catch (error) {
+    sendError(res, error, 'Could not load the signatures');
+  }
+});
+
+// POST /api/bids/signatures — multipart: file + company_id + name (+ title).
+router.post('/signatures', canManageBids, async (req, res) => {
+  try {
+    await run(signatureUpload, req, res);
+    if (!req.file) throw new BidError('Choose a photo or scan of the signature (PNG or JPEG).');
+    const b = req.body || {};
+    await assertCompany(req, b.company_id);
+    const name = String(b.name || '').trim().slice(0, 255);
+    if (!name) throw new BidError('Enter the name of the person who signs.');
+    const [r] = await db.execute(
+      'INSERT INTO company_signatures (company_id, name, title, image_url, created_by) VALUES (?, ?, ?, ?, ?)',
+      [b.company_id, name, String(b.title || '').trim().slice(0, 255) || null, `/uploads/signatures/${req.file.filename}`, req.user.id],
+    );
+    res.status(201).json(await ownSignature(req, r.insertId));
+  } catch (error) {
+    if (req.file && req.file.path) fs.unlink(req.file.path, () => {}); // don't keep a rejected upload
+    sendError(res, error, 'Could not save the signature');
+  }
+});
+
+// PUT /api/bids/signatures/:id — rename / change the title.
+router.put('/signatures/:sigId', canManageBids, async (req, res) => {
+  try {
+    const s = await ownSignature(req, req.params.sigId);
+    const b = req.body || {};
+    const name = b.name !== undefined ? String(b.name).trim().slice(0, 255) : s.name;
+    if (!name) throw new BidError('Enter the name of the person who signs.');
+    const title = b.title !== undefined ? (String(b.title).trim().slice(0, 255) || null) : s.title;
+    await db.execute('UPDATE company_signatures SET name = ?, title = ? WHERE id = ?', [name, title, s.id]);
+    res.json(await ownSignature(req, s.id));
+  } catch (error) {
+    sendError(res, error, 'Could not update the signature');
+  }
+});
+
+// DELETE /api/bids/signatures/:id — to the Recycle Bin (bids that used it fall back to the default signatory).
+router.delete('/signatures/:sigId', canManageBids, async (req, res) => {
+  try {
+    const s = await ownSignature(req, req.params.sigId);
+    await moveToRecycleBin('company_signature', s.id, req);
+    res.json({ message: 'Signature removed.' });
+  } catch (error) {
+    sendError(res, error, 'Could not remove the signature');
+  }
+});
+
 /* ---------------------------------- Bids ---------------------------------- */
 
 const BID_SELECT = `

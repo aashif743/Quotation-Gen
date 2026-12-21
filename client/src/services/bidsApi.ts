@@ -24,6 +24,10 @@ export interface BidProfile {
   nationality?: string;
   year_established?: string;
   signatory_user_id?: number | null;
+  /** Default signature from the saved signatures (wins over signatory_user_id). */
+  signatory_signature_id?: number | null;
+  /** The company's default look for bid documents. */
+  design?: BidDesign;
   signatory_name?: string;
   signatory_title?: string;
   bank_name?: string;
@@ -78,6 +82,62 @@ export const uploadBidDocument = async (companyId: number, file: File, meta: { d
 export const updateBidDocument = async (id: number, meta: { doc_type: string; title: string; issued_on?: string | null; expires_on?: string | null; notes?: string | null }) =>
   (await api.put(`/bids/documents/${id}`, meta)).data as BidDocument;
 export const deleteBidDocument = async (id: number) => { await api.delete(`/bids/documents/${id}`); };
+
+/* ------------------------------ Document design ---------------------------- */
+
+export interface BidDesign {
+  /** 'company' = the font of the company's document design. */
+  font?: string;
+  /** Body text size in points. */
+  size?: number;
+  spacing?: 'compact' | 'normal' | 'relaxed';
+  margins?: 'narrow' | 'normal' | 'wide';
+  /** Headings and tables in the company colours, or black and white for printing. */
+  colors?: 'company' | 'mono';
+  /** Company letterhead on every page, on the first page of each document only, or none (pre-printed paper). */
+  letterhead?: 'all' | 'first' | 'none';
+  page_numbers?: boolean;
+  stamp_size?: 'small' | 'medium' | 'large';
+  signature_size?: 'small' | 'medium' | 'large';
+}
+
+export const BID_FONTS: { key: string; label: string; css: string }[] = [
+  { key: 'company', label: 'Company design', css: '' },
+  { key: 'arial', label: 'Arial', css: 'Arial, Helvetica, sans-serif' },
+  { key: 'calibri', label: 'Calibri', css: "Calibri, Carlito, 'Segoe UI', Arial, sans-serif" },
+  { key: 'segoe', label: 'Segoe UI', css: "'Segoe UI', Helvetica, Arial, sans-serif" },
+  { key: 'verdana', label: 'Verdana', css: 'Verdana, Geneva, sans-serif' },
+  { key: 'tahoma', label: 'Tahoma', css: 'Tahoma, Verdana, sans-serif' },
+  { key: 'times', label: 'Times New Roman', css: "'Times New Roman', Times, serif" },
+  { key: 'georgia', label: 'Georgia', css: "Georgia, 'Times New Roman', serif" },
+  { key: 'cambria', label: 'Cambria', css: "Cambria, Caladea, Georgia, serif" },
+  { key: 'garamond', label: 'Garamond', css: "Garamond, 'EB Garamond', Georgia, serif" },
+];
+export const BID_SIZES = [10, 10.5, 11, 12, 13, 14];
+export const DEFAULT_DESIGN: Required<BidDesign> = {
+  font: 'company', size: 11, spacing: 'normal', margins: 'normal', colors: 'company',
+  letterhead: 'all', page_numbers: true, stamp_size: 'medium', signature_size: 'medium',
+};
+/** This bid's design: its own choices, else the company default (Bid Profile), else the standard. */
+export const resolveDesign = (bid?: BidDesign | null, company?: BidDesign | null): Required<BidDesign> =>
+  ({ ...DEFAULT_DESIGN, ...(company || {}), ...(bid || {}) });
+
+/* ---------------------------- Saved signatures ---------------------------- */
+
+export interface CompanySignature { id: number; company_id: number; name: string; title?: string | null; image_url: string }
+export const getSignatures = async (companyId: number): Promise<CompanySignature[]> =>
+  (await api.get('/bids/signatures', { params: { company_id: companyId } })).data;
+export const addSignature = async (companyId: number, file: File, name: string, title: string): Promise<CompanySignature> => {
+  const fd = new FormData();
+  fd.append('company_id', String(companyId));
+  fd.append('name', name);
+  fd.append('title', title);
+  fd.append('file', file);
+  return (await api.post('/bids/signatures', fd)).data;
+};
+export const updateSignature = async (id: number, patch: { name?: string; title?: string }): Promise<CompanySignature> =>
+  (await api.put(`/bids/signatures/${id}`, patch)).data;
+export const deleteSignature = async (id: number) => { await api.delete(`/bids/signatures/${id}`); };
 
 /* ------------------------------ Company stamp ----------------------------- */
 
@@ -154,6 +214,10 @@ export interface BidOptions {
   contents?: boolean;
   /** Marking on the cover page, e.g. ORIGINAL or COPY. */
   copy_label?: string;
+  /** Look of the documents: font, size, spacing, margins… (see BidDesign). */
+  design?: BidDesign;
+  /** Who signs: '' = the Bid Profile signatory, 'sig:<id>' = a saved signature, 'user:<id>' = a team member's own signature. */
+  signer?: string;
 }
 
 export interface BidData {

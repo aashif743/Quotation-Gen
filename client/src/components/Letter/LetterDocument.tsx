@@ -84,7 +84,7 @@ const SANS = "'Segoe UI', Helvetica, Arial, sans-serif";
  * same place, so the stamp is sharp and its colour true.
  */
 export const STAMP_PREVIEW: React.CSSProperties = {
-  position: 'absolute', left: 120, top: -18, width: 112, height: 112, objectFit: 'contain',
+  position: 'absolute', left: 120, top: -18, width: 'var(--bid-stamp, 112px)', height: 'var(--bid-stamp, 112px)', objectFit: 'contain',
   transform: 'rotate(-6deg)', mixBlendMode: 'multiply', opacity: 0.92, pointerEvents: 'none',
 };
 const SERIF = "Georgia, 'Times New Roman', serif";
@@ -376,8 +376,8 @@ const LetterDocument: React.FC<{ data: LetterDocData; company: LetterDocCompany;
       style={{
         position: 'relative', background: '#fff', color: ink, width: '100%', boxSizing: 'border-box',
         // Bare: the letter only — a bid pack page adds the letterhead itself.
-        ...(bare ? { padding: '4px 60px 18px' } : { aspectRatio: '210 / 297', padding: pad }),
-        display: 'flex', flexDirection: 'column', fontFamily: font, fontSize: 13.5, lineHeight: 1.6,
+        ...(bare ? { padding: '4px var(--bid-mx, 60px) 18px' } : { aspectRatio: '210 / 297', padding: pad }),
+        display: 'flex', flexDirection: 'column', fontFamily: bare ? `var(--bid-font, ${font})` : font, fontSize: 'calc(13.5px * var(--bid-scale, 1))', lineHeight: 1.6,
         ...(template === 'corporate' && !bare ? { borderLeft: `8px solid ${primary}` } : {}),
       }}
     >
@@ -385,7 +385,7 @@ const LetterDocument: React.FC<{ data: LetterDocData; company: LetterDocCompany;
 
       <div style={{ padding: inner, flex: 1, display: 'flex', flexDirection: 'column' }}>
         {/* Reference + date */}
-        <div style={{ marginTop: bare ? 6 : 28, display: 'flex', justifyContent: 'space-between', gap: 24, fontSize: 13 }} data-pdf-keep>
+        <div style={{ marginTop: bare ? 6 : 28, display: 'flex', justifyContent: 'space-between', gap: 24, fontSize: 'calc(13px * var(--bid-scale, 1))' }} data-pdf-keep>
           <div>
             {data.letter_number && <div><span style={{ color: '#6b7280' }}>Our Ref: </span><strong>{data.letter_number}</strong></div>}
             {data.reference && <div><span style={{ color: '#6b7280' }}>Your Ref: </span>{data.reference}</div>}
@@ -419,10 +419,10 @@ const LetterDocument: React.FC<{ data: LetterDocData; company: LetterDocCompany;
         {/* Closing + signature */}
         <div style={{ marginTop: 10 }} data-pdf-keep>
           <div>{data.closing || 'Yours faithfully,'}</div>
-          <div data-stamp-anchor style={{ height: 70, width: 260, position: 'relative', display: 'flex', alignItems: 'flex-end', margin: '4px 0 2px' }}>
+          <div data-stamp-anchor style={{ height: 'calc(70px * var(--bid-sig, 1))', width: 260, position: 'relative', display: 'flex', alignItems: 'flex-end', margin: '4px 0 2px' }}>
             {stampPreviewUrl && <img src={stampPreviewUrl} alt="" data-html2canvas-ignore="true" style={STAMP_PREVIEW} />}
             {showSig && data.signature_url && (
-              <img src={data.signature_url} alt="Signature" crossOrigin="anonymous" style={{ maxHeight: 66, maxWidth: 220, objectFit: 'contain', display: 'block' }} />
+              <img src={data.signature_url} alt="Signature" crossOrigin="anonymous" style={{ maxHeight: 'calc(66px * var(--bid-sig, 1))', maxWidth: 'calc(220px * var(--bid-sig, 1))', objectFit: 'contain', display: 'block' }} />
             )}
           </div>
           <div style={{ width: 220, borderTop: '1px solid #9ca3af', marginBottom: 4 }} />
@@ -432,7 +432,7 @@ const LetterDocument: React.FC<{ data: LetterDocData; company: LetterDocCompany;
         </div>
 
         {(data.enclosures || data.cc) && (
-          <div style={{ marginTop: 18, fontSize: 12.5, color: '#4b5563' }} data-pdf-keep>
+          <div style={{ marginTop: 18, fontSize: 'calc(12.5px * var(--bid-scale, 1))', color: '#4b5563' }} data-pdf-keep>
             {data.enclosures && <div style={{ whiteSpace: 'pre-wrap' }}><strong>Encl.:</strong> {data.enclosures}</div>}
             {data.cc && <div style={{ whiteSpace: 'pre-wrap' }}><strong>cc:</strong> {data.cc}</div>}
           </div>

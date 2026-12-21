@@ -4,6 +4,8 @@ import {
   Users, Briefcase, FolderLock, ExternalLink, Pencil, X, ShieldCheck,
 } from 'lucide-react';
 import StampCard from '../components/Bid/StampCard';
+import SignaturesCard from '../components/Bid/SignaturesCard';
+import { CompanySignature } from '../services/bidsApi';
 import { useCompany } from '../context/CompanyContext';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
@@ -161,6 +163,7 @@ const BidProfilePage: React.FC = () => {
   const [savedJson, setSavedJson] = useState('');
   const [docs, setDocs] = useState<BidDocument[]>([]);
   const [signers, setSigners] = useState<Signer[]>([]);
+  const [savedSigs, setSavedSigs] = useState<CompanySignature[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
@@ -269,27 +272,42 @@ const BidProfilePage: React.FC = () => {
       {/* Signatory */}
       <div className={card}>
         <h2 className="text-lg font-semibold mb-1 flex items-center gap-2"><PenLine className="h-5 w-5 text-gray-500" /> Authorised signatory</h2>
-        <p className="text-sm text-gray-500 mb-4">The person who signs bids (usually holds the Power of Attorney). Their signature comes from My Profile.</p>
+        <p className="text-sm text-gray-500 mb-4">The person who usually signs bids (holds the Power of Attorney). Each bid can choose someone else. Signatures come from the saved signatures below or from a team member's My Profile.</p>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
             <label className={label}>Signature of</label>
             <select
-              value={profile.signatory_user_id ?? ''}
+              value={profile.signatory_signature_id ? `sig:${profile.signatory_signature_id}` : profile.signatory_user_id ? `user:${profile.signatory_user_id}` : ''}
               disabled={ro}
               onChange={(e) => {
-                const s = signers.find((x) => x.id === Number(e.target.value));
-                setProfile((p) => ({ ...p, signatory_user_id: s ? s.id : null, signatory_name: s ? s.name : p.signatory_name, signatory_title: s?.job_title || p.signatory_title }));
+                const [kind, id] = e.target.value.split(':');
+                if (kind === 'sig') {
+                  const s = savedSigs.find((x) => x.id === Number(id));
+                  setProfile((p) => ({ ...p, signatory_signature_id: s ? s.id : null, signatory_user_id: null, signatory_name: s ? s.name : p.signatory_name, signatory_title: s?.title || p.signatory_title }));
+                  return;
+                }
+                const s = signers.find((x) => x.id === Number(id));
+                setProfile((p) => ({ ...p, signatory_signature_id: null, signatory_user_id: s ? s.id : null, signatory_name: s ? s.name : p.signatory_name, signatory_title: s?.job_title || p.signatory_title }));
               }}
               className={`${input} bg-white`}
             >
-              <option value="">— No saved signature —</option>
-              {signers.map((s) => <option key={s.id} value={s.id}>{s.name}{s.signature_url ? '' : ' (no signature yet)'}</option>)}
+              <option value="">— No signature —</option>
+              {savedSigs.length > 0 && (
+                <optgroup label="Saved signatures">
+                  {savedSigs.map((s) => <option key={`sig${s.id}`} value={`sig:${s.id}`}>{s.name}{s.title ? ` — ${s.title}` : ''}</option>)}
+                </optgroup>
+              )}
+              <optgroup label="Team members (My Profile)">
+                {signers.map((s) => <option key={s.id} value={`user:${s.id}`}>{s.name}{s.signature_url ? '' : ' (no signature yet)'}</option>)}
+              </optgroup>
             </select>
           </div>
           {field('signatory_name', 'Name as printed')}
           {field('signatory_title', 'Position', 'Managing Director')}
         </div>
       </div>
+
+      <SignaturesCard companyId={selectedCompany.id} canManage={isAdmin} primary={primary} onChange={setSavedSigs} />
 
       {/* Bank */}
       <div className={card}>

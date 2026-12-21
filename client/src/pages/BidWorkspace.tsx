@@ -11,7 +11,9 @@ import { brandColorFor } from '../utils/colors';
 import {
   Bid, BidData, BidDocument, BidProfile, BidStatus, Commission, DOC_TYPE_LABELS, FORM_LABELS, FORM_ORDER, STATUS_LABELS, STATUS_STYLE,
   BidResult, bidCalendarUrl, bidTotals, deleteBid, duplicateBid, getBid, getBidDocuments, getBidProfile, readBidAgain, saveBid, setBidStatus,
+  CompanySignature, getSignatures, resolveDesign, saveBidProfile,
 } from '../services/bidsApi';
+import DesignControls from '../components/Bid/DesignCard';
 import { getLetterOptions, Signer } from '../services/lettersApi';
 import { ChecklistTab, OverviewTab, PricesTab, TechnicalTab, card, input, label, matchDocument } from '../components/Bid/BidTabs';
 import { BidFormContext, BidFormView, WriteupForm, defaultCoverBody } from '../components/Bid/BidForms';
@@ -108,6 +110,7 @@ const BidWorkspace: React.FC = () => {
   const [profile, setProfile] = useState<BidProfile>({});
   const [docs, setDocs] = useState<BidDocument[]>([]);
   const [signers, setSigners] = useState<Signer[]>([]);
+  const [savedSigs, setSavedSigs] = useState<CompanySignature[]>([]);
   const [tab, setTab] = useState<Tab>('overview');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -127,12 +130,13 @@ const BidWorkspace: React.FC = () => {
   const supportRef = useRef<{ profile: BidProfile; docs: BidDocument[] }>({ profile: {}, docs: [] });
 
   const loadSupport = useCallback(async (companyId: number) => {
-    const [p, d, o] = await Promise.all([
-      getBidProfile(companyId), getBidDocuments(companyId), getLetterOptions(companyId).catch(() => null),
+    const [p, d, o, sigs] = await Promise.all([
+      getBidProfile(companyId), getBidDocuments(companyId), getLetterOptions(companyId).catch(() => null), getSignatures(companyId).catch(() => null),
     ]);
     setProfile(p.profile);
     setDocs(d);
     if (o) setSigners(o.signers);
+    if (sigs) setSavedSigs(sigs);
     supportRef.current = { profile: p.profile, docs: d };
     return supportRef.current;
   }, []);
@@ -188,8 +192,33 @@ const BidWorkspace: React.FC = () => {
     return () => window.clearTimeout(t);
   }, [data, saveState, bid]);
 
-  const signatureUrl = useMemo(() => signers.find((s) => s.id === profile.signatory_user_id)?.signature_url || null, [signers, profile.signatory_user_id]);
-  const checks = useMemo(() => (bid ? checkBid({ ...bid, kind: data.kind || bid.kind, data }, profile, docs, signatureUrl) : []), [bid, data, profile, docs, signatureUrl]);
+  // Who signs this bid: its own choice, else the Bid Profile's signatory. A saved
+  // signature that was removed falls back to the profile's.
+  const signer = useMemo(() => {
+    const pick = (key: string) => {
+      const [kind, id] = key.split(':');
+      if (kind === 'sig') {
+        const s = savedSigs.find((x) => x.id === Number(id));
+        return s ? { url: s.image_url, name: s.name, title: s.title || '' } : null;
+      }
+      if (kind === 'user') {
+        const s = signers.find((x) => x.id === Number(id));
+        return s ? { url: s.signature_url || null, name: s.name, title: (s.id === profile.signatory_user_id ? profile.signatory_title : s.job_title) || '' } : null;
+      }
+      return null;
+    };
+    const chosen = data.options?.signer ? pick(data.options.signer) : null;
+    if (chosen) return chosen;
+    const fromProfile = profile.signatory_signature_id ? pick(`sig:${profile.signatory_signature_id}`) : null;
+    return {
+      url: fromProfile?.url || signers.find((s) => s.id === profile.signatory_user_id)?.signature_url || null,
+      name: profile.signatory_name || fromProfile?.name || '',
+      title: profile.signatory_title || fromProfile?.title || '',
+    };
+  }, [data.options?.signer, savedSigs, signers, profile]);
+  const signatureUrl = signer.url;
+  const formProfile = useMemo(() => ({ ...profile, signatory_name: signer.name, signatory_title: signer.title }), [profile, signer]);
+  const checks = useMemo(() => (bid ? checkBid({ ...bid, kind: data.kind || bid.kind, data }, formProfile, docs, signatureUrl) : []), [bid, data, formProfile, docs, signatureUrl]);
   const errors = checks.filter((c) => c.level === 'error');
   const warnings = checks.filter((c) => c.level === 'warning');
 
@@ -218,18 +247,21 @@ const BidWorkspace: React.FC = () => {
   ];
   /** One preview page: letterhead header, the form, letterhead footer — as in the PDF. */
   const sheet = (key: string, title: string, body: React.ReactNode, anchorless: boolean) => (
-    <div key={key} data-section={key} data-title={title} className="shadow-lg rounded-lg bg-white relative flex flex-col" style={{ aspectRatio: '210 / 297' }}>
+    <div key={key} data-section={key} data-title={title} className="shadow-lg rounded-lg bg-white relative flex flex-col mx-auto" style={{ width: 794, minHeight: 1123, flexShrink: 0 }}>
       <div data-lh="header" style={{ padding: lh.headerPad, background: '#fff', borderRadius: '8px 8px 0 0', overflow: 'hidden' }}>{lh.header}</div>
       {body}
+      {/* The PDF keeps this strip above the footer for "Page X of Y" — keep it here too so a page holds the same as in the PDF. */}
+      <div style={{ height: 30, flexShrink: 0, background: '#fff' }} />
       <div data-lh="footer" style={{ padding: lh.footerPad, marginTop: 'auto', background: '#fff', borderRadius: '0 0 8px 8px', overflow: 'hidden' }}>{lh.footer}</div>
       {lh.sideBar && <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 8, background: lh.sideBar, borderRadius: '8px 0 0 8px' }} />}
       {anchorless && stampOn(key) && (
-        <img src={stampUrl!} alt="" style={{ position: 'absolute', right: 60, bottom: 90, width: 112, transform: 'rotate(-6deg)', mixBlendMode: 'multiply', opacity: 0.92, pointerEvents: 'none' }} />
+        <img src={stampUrl!} alt="" style={{ position: 'absolute', right: 60, bottom: 90, width: Math.round(112 * ({ small: 0.8, medium: 1, large: 1.3 }[design.stamp_size] || 1)), transform: 'rotate(-6deg)', mixBlendMode: 'multiply', opacity: 0.92, pointerEvents: 'none' }} />
       )}
     </div>
   );
+  const design = resolveDesign(o.design, profile.design);
   const ctx: BidFormContext = {
-    data, profile, bidNumber: bid.bid_number, signatureUrl,
+    data, profile: formProfile, bidNumber: bid.bid_number, signatureUrl, design,
     company: {
       name: company.name || '', address: company.address, tpin: company.tpin, logo_url: company.quote_logo_url || company.logo_url,
       primary_color: company.primary_color, secondary_color: company.secondary_color, template: company.template,
@@ -285,12 +317,14 @@ const BidWorkspace: React.FC = () => {
       const atts = withAnnexes ? (o.attachments || []).map((aid) => docs.find((d) => d.id === aid)).filter((d): d is BidDocument => !!d) : [];
       const { bytes, problems } = await buildBidPack({
         sections,
-        letterhead: header && footer ? { header, footer, primary: lh.primary, sideBar: lh.sideBar, serif: /serif/i.test(lh.font) && !/sans-serif/i.test(lh.font) } : null,
+        letterhead: header && footer ? { header, footer, primary: design.colors === 'mono' ? '#111827' : lh.primary, sideBar: lh.sideBar, serif: /serif/i.test(lh.font) && !/sans-serif/i.test(lh.font) } : null,
         attachments: atts,
         companyName: profile.legal_name || company.name || '',
         footerText: [bid.bid_number, t.reference_number].filter(Boolean).join('  ·  '),
         contents: o.contents !== false,
-        stamp: stampUrl && stampMode !== 'none' ? { url: stampUrl, all: stampMode === 'all', sections: stampSections } : null,
+        letterheadOn: design.letterhead,
+        pageNumbers: design.page_numbers,
+        stamp: stampUrl && stampMode !== 'none' ? { url: stampUrl, all: stampMode === 'all', sections: stampSections, size: { small: 0.8, medium: 1, large: 1.3 }[design.stamp_size] || 1 } : null,
         onProgress: setProgress,
       });
       setPackProblems(problems);
@@ -457,6 +491,28 @@ const BidWorkspace: React.FC = () => {
                     <div><label className={label}>Payment terms</label><input value={o.payment_terms || ''} onChange={(e) => setO({ payment_terms: e.target.value })} className={input} /></div>
                     <div><label className={label}>Addenda received</label><input value={o.addenda || ''} onChange={(e) => setO({ addenda: e.target.value })} className={input} placeholder="N/A" /></div>
                     <div><label className={label}>Alternative No.</label><input value={o.alternative_no || ''} onChange={(e) => setO({ alternative_no: e.target.value })} className={input} placeholder="N/A" /></div>
+                    <div>
+                      <label className={label}>Signed by</label>
+                      <select value={o.signer && (o.signer.startsWith('sig:') ? savedSigs.some((s) => `sig:${s.id}` === o.signer) : signers.some((s) => `user:${s.id}` === o.signer)) ? o.signer : ''}
+                        onChange={(e) => setO({ signer: e.target.value || undefined })} className={`${input} bg-white`}>
+                        <option value="">Default — {profile.signatory_name || 'Bid Profile signatory'}</option>
+                        {savedSigs.length > 0 && (
+                          <optgroup label="Saved signatures">
+                            {savedSigs.map((s) => <option key={`sig${s.id}`} value={`sig:${s.id}`}>{s.name}{s.title ? ` — ${s.title}` : ''}</option>)}
+                          </optgroup>
+                        )}
+                        {signers.some((s) => s.signature_url) && (
+                          <optgroup label="Team members (My Profile)">
+                            {signers.filter((s) => s.signature_url).map((s) => <option key={s.id} value={`user:${s.id}`}>{s.name}{s.job_title ? ` — ${s.job_title}` : ''}</option>)}
+                          </optgroup>
+                        )}
+                      </select>
+                      {signatureUrl && o.show_signature !== false && (
+                        <div className="mt-1.5 h-10 w-36 rounded border border-gray-200 flex items-center justify-center overflow-hidden" style={{ background: '#fff' }}>
+                          <img src={signatureUrl} alt="Signature" className="max-h-9 max-w-full object-contain" />
+                        </div>
+                      )}
+                    </div>
                     <label className="flex items-center gap-2 text-sm text-gray-700 mt-6">
                       <input type="checkbox" checked={o.show_signature !== false} onChange={(e) => setO({ show_signature: e.target.checked })} className="h-4 w-4 rounded" />
                       Print the signature {signatureUrl ? '' : '(none saved)'}
@@ -522,6 +578,17 @@ const BidWorkspace: React.FC = () => {
                   Every page carries {company.name ? `${company.name}’s` : 'the company'} letterhead in its <span className="capitalize">{lh.template}</span> design and colours, with page numbers.
                   {user?.role === 'admin' && ' The design is changed in Settings.'}
                 </p>
+                <div className="mb-5 pb-5 border-b border-gray-100">
+                  <p className="text-sm font-medium text-gray-700 mb-2">Text & layout</p>
+                  <DesignControls value={o.design} companyDefault={profile.design} canEdit={canEdit} canSaveDefault={isAdmin} primary={primary}
+                    onChange={(d) => setO({ design: d })}
+                    onSaveDefault={async (d) => {
+                      // Re-read the profile first so other changes made to it meanwhile are kept.
+                      const latest = (await getBidProfile(bid.company_id)).profile || {};
+                      const r = await saveBidProfile(bid.company_id, { ...latest, design: d });
+                      setProfile(r.profile || { ...latest, design: d });
+                    }} />
+                </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                   <div className="space-y-3">
                     {forms.includes('cover_page') && (
@@ -616,9 +683,11 @@ const BidWorkspace: React.FC = () => {
               <div>
                 <p className="text-xs text-gray-400 mb-1">In the PDF the letterhead and page numbers repeat on every page, and long forms run on to more pages.</p>
                 <p className="text-sm font-medium text-gray-700 mb-2">Preview ({forms.length} form{forms.length === 1 ? '' : 's'}{packWriteups.length ? `, ${packWriteups.length} write-up${packWriteups.length === 1 ? '' : 's'}` : ''})</p>
-                <div ref={previewRef} className="space-y-6">
+                <div className="overflow-x-auto pb-2">
+                <div ref={previewRef} className="space-y-6" style={{ minWidth: 794 }}>
                   {forms.map((f) => sheet(f, FORM_LABELS[f] || f, <BidFormView form={f} ctx={{ ...ctx, stampUrl: stampOn(f) ? stampUrl : null }} />, false))}
                   {packWriteups.map((w) => sheet(`writeup:${w.id}`, w.title, <WriteupForm title={w.title} text={w.text} ctx={ctx} />, true))}
+                </div>
                 </div>
               </div>
             </div>

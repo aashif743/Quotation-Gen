@@ -2,7 +2,10 @@ import React from 'react';
 import { amountInWords } from '../../utils/amountInWords';
 import { lines } from '../../utils/letterhead';
 import LetterDocument, { LetterDocCompany, STAMP_PREVIEW, letterheadParts } from '../Letter/LetterDocument';
-import { BidData, BidProfile, bidTotals, lineTotal } from '../../services/bidsApi';
+import { BID_FONTS, BidData, BidDesign, BidProfile, bidTotals, lineTotal, resolveDesign } from '../../services/bidsApi';
+
+/** A font size that follows the bid's chosen text size (13px = the base size). */
+const fs = (n: number) => `calc(${n}px * var(--bid-scale, 1))`;
 
 /**
  * The bid's forms, each an A4 page (or more) with inline styles so
@@ -19,18 +22,43 @@ export interface BidFormContext {
   signatureUrl?: string | null;
   /** Company stamp to preview on this form's signature (not captured — the PDF is stamped). */
   stampUrl?: string | null;
+  /** The look of the documents (font, size, spacing…). */
+  design?: BidDesign | null;
 }
 
 /** The company's colours and font for the forms (from its document design). */
-interface BidTheme { primary: string; accent: string; font: string }
-const BidThemeContext = React.createContext<BidTheme>({ primary: '#1f3b5c', accent: '#1f3b5c', font: "'Segoe UI', Helvetica, Arial, sans-serif" });
+interface BidTheme { primary: string; accent: string; font: string; design: Required<BidDesign> }
+const BidThemeContext = React.createContext<BidTheme>({ primary: '#1f3b5c', accent: '#1f3b5c', font: "'Segoe UI', Helvetica, Arial, sans-serif", design: resolveDesign() });
 const tint = (c: string, a: number) => {
   const h = c.replace('#', '');
   return `rgba(${parseInt(h.slice(0, 2), 16)}, ${parseInt(h.slice(2, 4), 16)}, ${parseInt(h.slice(4, 6), 16)}, ${a})`;
 };
-export const bidTheme = (company: LetterDocCompany): BidTheme => {
+export const bidTheme = (company: LetterDocCompany, design?: BidDesign | null): BidTheme => {
   const t = letterheadParts(company);
-  return { primary: t.primary, accent: t.accent, font: t.font };
+  const d = resolveDesign(design);
+  const mono = d.colors === 'mono';
+  const font = BID_FONTS.find((f) => f.key === d.font && f.css)?.css || t.font;
+  return { primary: mono ? '#111827' : t.primary, accent: mono ? '#374151' : t.accent, font, design: d };
+};
+
+const SIZE_FACTOR = { small: 0.8, medium: 1, large: 1.3 } as const;
+/**
+ * The bid's design as CSS variables on each form. Pages are laid out 794 px
+ * wide (A4 at 96 dpi), so 1 px = 0.75 pt: a body size of S pt is S / 0.75 px,
+ * and every size in the forms is scaled from the 13 px base.
+ */
+const designVars = (th: BidTheme): React.CSSProperties => {
+  const d = th.design;
+  return {
+    ['--bid-primary' as any]: th.primary, ['--bid-accent' as any]: th.accent,
+    ['--bid-tint' as any]: tint(th.primary, d.colors === 'mono' ? 0.07 : 0.09), ['--bid-line' as any]: tint(th.primary, 0.45),
+    ['--bid-scale' as any]: String(+(d.size / 0.75 / 13).toFixed(4)),
+    ['--bid-lh' as any]: String({ compact: 1.4, normal: 1.55, relaxed: 1.75 }[d.spacing] || 1.55),
+    ['--bid-mx' as any]: `${{ narrow: 40, normal: 60, wide: 84 }[d.margins] || 60}px`,
+    ['--bid-font' as any]: th.font,
+    ['--bid-sig' as any]: String(SIZE_FACTOR[d.signature_size] || 1),
+    ['--bid-stamp' as any]: `${Math.round(112 * (SIZE_FACTOR[d.stamp_size] || 1))}px`,
+  };
 };
 
 const ink = '#111827';
@@ -63,10 +91,9 @@ const Page: React.FC<{ form: string; children: React.ReactNode }> = ({ form, chi
       className="bid-form"
       data-form={form}
       style={{
-        background: '#fff', color: ink, width: '100%', boxSizing: 'border-box',
-        padding: '10px 60px 20px', display: 'flex', flexDirection: 'column', fontFamily: th.font, fontSize: 13, lineHeight: 1.55,
-        ['--bid-primary' as any]: th.primary, ['--bid-accent' as any]: th.accent,
-        ['--bid-tint' as any]: tint(th.primary, 0.09), ['--bid-line' as any]: tint(th.primary, 0.45),
+        background: '#fff', color: ink, width: '100%', boxSizing: 'border-box', flexGrow: 1,
+        padding: '10px var(--bid-mx, 60px) 20px', display: 'flex', flexDirection: 'column', fontFamily: th.font, fontSize: fs(13), lineHeight: 'var(--bid-lh, 1.55)' as any,
+        ...designVars(th),
       }}
     >
       {children}
@@ -76,9 +103,9 @@ const Page: React.FC<{ form: string; children: React.ReactNode }> = ({ form, chi
 
 const Title: React.FC<{ children: React.ReactNode; sub?: string }> = ({ children, sub }) => (
   <div style={{ textAlign: 'center', margin: '6px 0 20px' }} data-pdf-keep>
-    <div style={{ fontSize: 17, fontWeight: 800, letterSpacing: 1.2, textTransform: 'uppercase', color: 'var(--bid-primary)' }}>{children}</div>
+    <div style={{ fontSize: fs(17), fontWeight: 800, letterSpacing: 1.2, textTransform: 'uppercase', color: 'var(--bid-primary)' }}>{children}</div>
     <div style={{ width: 56, height: 3, borderRadius: 2, background: 'var(--bid-accent)', margin: '7px auto 0' }} />
-    {sub && <div style={{ fontSize: 12, color: '#4b5563', marginTop: 7 }}>{sub}</div>}
+    {sub && <div style={{ fontSize: fs(12), color: '#4b5563', marginTop: 7 }}>{sub}</div>}
   </div>
 );
 
@@ -117,8 +144,8 @@ const List: React.FC<{ items: React.ReactNode[]; type?: 'a' | '1' | 'disc' }> = 
 
 const B: React.FC<{ children: React.ReactNode }> = ({ children }) => <strong style={{ fontWeight: 700 }}>{children}</strong>;
 
-const th: React.CSSProperties = { border: '1px solid var(--bid-line, #374151)', padding: '6px 8px', background: 'var(--bid-tint, #f3f4f6)', color: 'var(--bid-primary, #111827)', fontWeight: 700, fontSize: 11.5, textAlign: 'left', verticalAlign: 'top' };
-const td: React.CSSProperties = { border: '1px solid var(--bid-line, #374151)', padding: '6px 8px', fontSize: 12, verticalAlign: 'top' };
+const th: React.CSSProperties = { border: '1px solid var(--bid-line, #374151)', padding: '6px 8px', background: 'var(--bid-tint, #f3f4f6)', color: 'var(--bid-primary, #111827)', fontWeight: 700, fontSize: fs(11.5), textAlign: 'left', verticalAlign: 'top' };
+const td: React.CSSProperties = { border: '1px solid var(--bid-line, #374151)', padding: '6px 8px', fontSize: fs(12), verticalAlign: 'top' };
 
 /** "Authorised by" block with signature, as on every standard form. */
 const SignBlock: React.FC<{ ctx: BidFormContext; variant?: 'authorised' | 'declaration' }> = ({ ctx, variant = 'authorised' }) => {
@@ -126,9 +153,9 @@ const SignBlock: React.FC<{ ctx: BidFormContext; variant?: 'authorised' | 'decla
   const date = fmtLongDate(ctx.data.options?.bid_date);
   const showSig = ctx.data.options?.show_signature !== false && !!ctx.signatureUrl;
   const sig = (
-    <div data-stamp-anchor style={{ height: 54, width: 220, position: 'relative', display: 'flex', alignItems: 'flex-end' }}>
+    <div data-stamp-anchor style={{ height: 'calc(54px * var(--bid-sig, 1))', width: 220, position: 'relative', display: 'flex', alignItems: 'flex-end' }}>
       {ctx.stampUrl && <img src={ctx.stampUrl} alt="" data-html2canvas-ignore="true" style={{ ...STAMP_PREVIEW, left: 100, top: -26 }} />}
-      {showSig && <img src={ctx.signatureUrl!} alt="" crossOrigin="anonymous" style={{ maxHeight: 50, maxWidth: 190, objectFit: 'contain' }} />}
+      {showSig && <img src={ctx.signatureUrl!} alt="" crossOrigin="anonymous" style={{ maxHeight: 'calc(50px * var(--bid-sig, 1))', maxWidth: 'calc(190px * var(--bid-sig, 1))', objectFit: 'contain' }} />}
     </div>
   );
   const address = [p.physical_address, p.postal_address].filter(Boolean).join(', ').replace(/\n/g, ', ');
@@ -152,7 +179,7 @@ const SignBlock: React.FC<{ ctx: BidFormContext; variant?: 'authorised' | 'decla
         <tbody>
           <tr>
             <td style={{ width: '50%', paddingRight: 20, verticalAlign: 'bottom' }}>
-              <div style={{ color: '#4b5563', fontSize: 12 }}>Signature</div>
+              <div style={{ color: '#4b5563', fontSize: fs(12) }}>Signature</div>
               {sig}
               <div style={{ borderTop: '1px solid #6b7280' }} />
             </td>
@@ -186,11 +213,12 @@ export const defaultCoverBody = (data: BidData, profile: BidProfile, docLabels: 
 };
 
 const CoverLetter: React.FC<{ ctx: BidFormContext }> = ({ ctx }) => {
+  const th = React.useContext(BidThemeContext);
   const t = ctx.data.tender || {};
   const o = ctx.data.options || {};
   const addr = lines(t.addressee || t.procuring_entity || '');
   return (
-    <div className="bid-form" data-form="cover_letter">
+    <div className="bid-form" data-form="cover_letter" style={{ background: '#fff', ...designVars(th) }}>
       <LetterDocument
         bare
         stampPreviewUrl={ctx.stampUrl}
@@ -336,7 +364,7 @@ const PriceSchedule: React.FC<{ ctx: BidFormContext; quotation?: boolean }> = ({
           ['Warranty:', o.warranty || ctx.profile.warranty || ''],
         ]} />
       )}
-      {tot.separate && !quotation && <P style={{ fontSize: 11.5, color: '#4b5563' }}>Note: the Procurement Levy is calculated on the sub-total before taxes.</P>}
+      {tot.separate && !quotation && <P style={{ fontSize: fs(11.5), color: '#4b5563' }}>Note: the Procurement Levy is calculated on the sub-total before taxes.</P>}
       <SignBlock ctx={ctx} />
     </Page>
   );
@@ -392,7 +420,7 @@ const BeneficialOwnership: React.FC<{ ctx: BidFormContext }> = ({ ctx }) => {
         <tbody>
           {(owners.length ? owners : [{ name: '', nationality: '', residence: '', address: '', shares: false, votes: false, board: false }]).map((b, i) => (
             <tr key={i}>
-              <td style={td}><B>{b.name}</B>{b.nationality ? `, ${b.nationality}` : ''}{b.residence ? `, resident in ${b.residence}` : ''}{b.address ? <div style={{ fontSize: 11.5, color: '#4b5563' }}>{b.address}</div> : null}</td>
+              <td style={td}><B>{b.name}</B>{b.nationality ? `, ${b.nationality}` : ''}{b.residence ? `, resident in ${b.residence}` : ''}{b.address ? <div style={{ fontSize: fs(11.5), color: '#4b5563' }}>{b.address}</div> : null}</td>
               <td style={{ ...td, textAlign: 'center' }}>{b.name ? yn(b.shares) : ''}</td>
               <td style={{ ...td, textAlign: 'center' }}>{b.name ? yn(b.votes) : ''}</td>
               <td style={{ ...td, textAlign: 'center' }}>{b.name ? yn(b.board) : ''}</td>
@@ -570,7 +598,7 @@ const WriteupBody: React.FC<{ title: string; text: string; ctx: BidFormContext }
     const b = line.match(/^[-•*]\s+(.*)$/);
     if (b) { bullets.push(b[1]); return; }
     flush();
-    if (h) blocks.push(<div key={`h${blocks.length}`} style={{ fontWeight: 700, fontSize: 14, margin: '14px 0 6px', color: 'var(--bid-primary)', borderBottom: '1px solid var(--bid-line)', paddingBottom: 3 }} data-pdf-keep>{h[1]}</div>);
+    if (h) blocks.push(<div key={`h${blocks.length}`} style={{ fontWeight: 700, fontSize: fs(14), margin: '14px 0 6px', color: 'var(--bid-primary)', borderBottom: '1px solid var(--bid-line)', paddingBottom: 3 }} data-pdf-keep>{h[1]}</div>);
     else blocks.push(<P key={`p${blocks.length}`}>{line}</P>);
   });
   flush();
@@ -583,7 +611,7 @@ const WriteupBody: React.FC<{ title: string; text: string; ctx: BidFormContext }
 };
 
 export const WriteupForm: React.FC<{ title: string; text: string; ctx: BidFormContext }> = (props) => (
-  <BidThemeContext.Provider value={bidTheme(props.ctx.company)}>
+  <BidThemeContext.Provider value={bidTheme(props.ctx.company, props.ctx.design)}>
     <WriteupBody {...props} />
   </BidThemeContext.Provider>
 );
@@ -602,30 +630,30 @@ const CoverPage: React.FC<{ ctx: BidFormContext }> = ({ ctx }) => {
   return (
     <Page form="cover_page">
       {/* flex: 1 — in the PDF the page is as tall as the space between the letterheads; fill it. */}
-      <div style={{ minHeight: 640, flex: 1, display: 'flex', flexDirection: 'column' }}>
-        <div style={{ marginTop: 40, borderLeft: '6px solid var(--bid-accent)', paddingLeft: 20 }}>
-          <div style={{ fontSize: 13, fontWeight: 700, letterSpacing: 4, color: 'var(--bid-accent)', textTransform: 'uppercase' }}>{isRfq ? 'Quotation' : 'Bid Submission'}</div>
-          <div style={{ fontSize: 27, fontWeight: 800, lineHeight: 1.25, color: 'var(--bid-primary)', marginTop: 8 }}>{t.title || 'Bid'}</div>
-          {t.reference_number && <div style={{ fontSize: 14, color: '#374151', marginTop: 10 }}>Procurement Reference: <strong>{t.reference_number}</strong></div>}
-          {(t.lots || []).length > 0 && <div style={{ fontSize: 13, color: '#4b5563', marginTop: 4 }}>{(t.lots || []).join(' · ')}</div>}
+      <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+        <div style={{ marginTop: 28, borderLeft: '6px solid var(--bid-accent)', paddingLeft: 20 }}>
+          <div style={{ fontSize: fs(13), fontWeight: 700, letterSpacing: 4, color: 'var(--bid-accent)', textTransform: 'uppercase' }}>{isRfq ? 'Quotation' : 'Bid Submission'}</div>
+          <div style={{ fontSize: fs(27), fontWeight: 800, lineHeight: 1.25, color: 'var(--bid-primary)', marginTop: 8 }}>{t.title || 'Bid'}</div>
+          {t.reference_number && <div style={{ fontSize: fs(14), color: '#374151', marginTop: 10 }}>Procurement Reference: <strong>{t.reference_number}</strong></div>}
+          {(t.lots || []).length > 0 && <div style={{ fontSize: fs(13), color: '#4b5563', marginTop: 4 }}>{(t.lots || []).join(' · ')}</div>}
         </div>
 
-        <div style={{ marginTop: 44, display: 'flex', gap: 24 }}>
+        <div style={{ marginTop: 32, display: 'flex', gap: 24 }}>
           {to.length > 0 && (
             <div style={{ flex: 1, background: 'var(--bid-tint)', borderRadius: 8, padding: '16px 18px' }}>
-              <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1.5, color: 'var(--bid-primary)', textTransform: 'uppercase', marginBottom: 6 }}>Submitted to</div>
+              <div style={{ fontSize: fs(11), fontWeight: 700, letterSpacing: 1.5, color: 'var(--bid-primary)', textTransform: 'uppercase', marginBottom: 6 }}>Submitted to</div>
               {to.map((l, i) => <div key={i} style={i === 0 ? { fontWeight: 700 } : { color: '#374151' }}>{l}</div>)}
             </div>
           )}
           <div style={{ flex: 1, background: 'var(--bid-tint)', borderRadius: 8, padding: '16px 18px' }}>
-            <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1.5, color: 'var(--bid-primary)', textTransform: 'uppercase', marginBottom: 6 }}>Submitted by</div>
+            <div style={{ fontSize: fs(11), fontWeight: 700, letterSpacing: 1.5, color: 'var(--bid-primary)', textTransform: 'uppercase', marginBottom: 6 }}>Submitted by</div>
             <div style={{ fontWeight: 700 }}>{p.legal_name || ctx.company.name}</div>
             {lines(p.physical_address || p.postal_address || ctx.company.address || '').map((l, i) => <div key={i} style={{ color: '#374151' }}>{l}</div>)}
             {contact && <div style={{ color: '#374151', marginTop: 4 }}>{contact}</div>}
           </div>
         </div>
 
-        <table style={{ marginTop: 34, borderCollapse: 'collapse', fontSize: 13.5 }}>
+        <table style={{ marginTop: 26, borderCollapse: 'collapse', fontSize: fs(13.5) }}>
           <tbody>
             {row('Bid number', ctx.bidNumber)}
             {row('Date', fmtLongDate(o.bid_date))}
@@ -637,15 +665,15 @@ const CoverPage: React.FC<{ ctx: BidFormContext }> = ({ ctx }) => {
           </tbody>
         </table>
 
-        <div style={{ marginTop: 'auto', padding: '40px 0 36px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
-          <div style={{ fontSize: 12, color: '#6b7280' }}>
+        <div style={{ marginTop: 'auto', padding: '24px 0 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
+          <div style={{ fontSize: fs(12), color: '#6b7280' }}>
             {/* The company stamp goes here when this page is stamped. */}
             <div data-stamp-anchor style={{ height: 70, width: 220, position: 'relative' }}>
               {ctx.stampUrl && <img src={ctx.stampUrl} alt="" data-html2canvas-ignore="true" style={{ ...STAMP_PREVIEW, left: 100, top: -30 }} />}
             </div>
             Authorised signatory: <strong style={{ color: '#111827' }}>{p.signatory_name}</strong>{p.signatory_title ? `, ${p.signatory_title}` : ''}
           </div>
-          <div style={{ border: '2px solid var(--bid-primary)', color: 'var(--bid-primary)', padding: '6px 22px', fontWeight: 800, letterSpacing: 3, fontSize: 15 }}>{(o.copy_label || 'ORIGINAL').toUpperCase()}</div>
+          <div style={{ border: '2px solid var(--bid-primary)', color: 'var(--bid-primary)', padding: '6px 22px', fontWeight: 800, letterSpacing: 3, fontSize: fs(15) }}>{(o.copy_label || 'ORIGINAL').toUpperCase()}</div>
         </div>
       </div>
     </Page>
@@ -654,7 +682,7 @@ const CoverPage: React.FC<{ ctx: BidFormContext }> = ({ ctx }) => {
 
 /** Render one form by key, in the company's colours. */
 export const BidFormView: React.FC<{ form: string; ctx: BidFormContext }> = ({ form, ctx }) => (
-  <BidThemeContext.Provider value={bidTheme(ctx.company)}>
+  <BidThemeContext.Provider value={bidTheme(ctx.company, ctx.design)}>
     <BidForm form={form} ctx={ctx} />
   </BidThemeContext.Provider>
 );

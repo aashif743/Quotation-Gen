@@ -10,7 +10,7 @@ const TYPES: [string, string][] = [
   ['', 'All types'], ['quotation', 'Quotations'], ['invoice', 'Invoices'], ['payment', 'Payments'],
   ['delivery_note', 'Delivery notes'], ['job_card', 'Job cards'], ['lpo', 'LPOs'], ['purchase', 'Purchases'],
   ['vendor_payment', 'Vendor payments'], ['expense', 'Expenses'], ['petty_cash', 'Petty cash'],
-  ['donation', 'Donations'], ['contract', 'Contracts'], ['letter', 'Letters'], ['bid', 'Bids'], ['bid_document', 'Bid documents'], ['client', 'Clients'], ['vendor', 'Vendors'],
+  ['donation', 'Donations'], ['contract', 'Contracts'], ['letter', 'Letters'], ['bid', 'Bids'], ['bid_document', 'Bid documents'], ['company_signature', 'Signatures'], ['client', 'Clients'], ['vendor', 'Vendors'],
   ['account_transaction', 'Transfers & money in/out'],
 ];
 

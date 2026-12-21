@@ -115,8 +115,12 @@ export async function buildBidPack(opts: {
   footerText?: string;
   /** Contents page after the cover page (when there is a cover page). */
   contents?: boolean;
-  /** Company stamp and which sections get it ('annexes' = the attached documents). */
-  stamp?: { url: string; all: boolean; sections: string[] } | null;
+  /** Company stamp and which sections get it ('annexes' = the attached documents); size 1 = about 34 mm. */
+  stamp?: { url: string; all: boolean; sections: string[]; size?: number } | null;
+  /** Letterhead on every page, only the first page of each document, or none (pre-printed paper — the space is kept). */
+  letterheadOn?: 'all' | 'first' | 'none';
+  /** "Page X of Y" (default on). */
+  pageNumbers?: boolean;
   onProgress?: (text: string) => void;
 }): Promise<{ bytes: Uint8Array; problems: string[] }> {
   const pack = await PDFDocument.create();
@@ -149,8 +153,11 @@ export async function buildBidPack(opts: {
   const contentBottom = footerH + NUMBER_STRIP;
   const contentH = contentTop - contentBottom;
 
-  /** Draw the letterhead around a page (header, footer, side bar). */
-  const dressPage = (page: PDFPage) => {
+  const lhMode = opts.letterheadOn || 'all';
+  const stampW = STAMP_W * (opts.stamp?.size || 1);
+  /** Draw the letterhead around a page (header, footer, side bar) — `first`: the first page of a document. */
+  const dressPage = (page: PDFPage, first = true) => {
+    if (lhMode === 'none' || (lhMode === 'first' && !first)) return;
     if (header) page.drawImage(header.img, { x: 0, y: H - header.h, width: W, height: header.h });
     if (footer) page.drawImage(footer.img, { x: 0, y: 0, width: W, height: footer.h });
     if (opts.letterhead?.sideBar) page.drawRectangle({ x: 0, y: 0, width: 6, height: H, color: hexRgb(opts.letterhead.sideBar) });
@@ -181,14 +188,14 @@ export async function buildBidPack(opts: {
     const s = opts.sections[i];
     opts.onProgress?.(`Preparing ${s.title} (${i + 1} of ${opts.sections.length})…`);
     const layout: PdfSliceLayout = { scale: 1, pxPerMm: 1, pages: [] };
-    const pdf = await buildElementPdf(s.element, { pageHeightMm, marginMm: 5, layout });
+    const pdf = await buildElementPdf(s.element, { pageHeightMm, marginMm: 5, layout, fitOnePage: s.key === 'cover_page' });
     const anchors = layout.anchors || [];
     const doc = await PDFDocument.load(pdf.output('arraybuffer'));
     const embedded = await pack.embedPages(doc.getPages());
     embedded.forEach((ep, n) => {
       const page = pack.addPage(A4);
       page.drawPage(ep, { x: 0, y: contentBottom, width: W, height: contentH });
-      dressPage(page);
+      dressPage(page, n === 0);
       numbered.push(page);
       if (n === 0) starts.push({ title: s.title, page });
       if (!stamped(s.key)) return;
@@ -201,12 +208,13 @@ export async function buildBidPack(opts: {
       }) : [];
       if (here.length) {
         here.forEach((a) => {
-          const yIn = toPt(slice.top + (a.y + a.h / 2) * layout.scale - slice.from); // from the content top
-          const xPt = ((a.x + Math.min(a.w, 220) * 0.62) / a.cssWidth) * W;
-          drawStamp(page, stampImg!, xPt, contentTop - yIn);
+          const k = layout.fit?.k ?? 1; // shrunk to fit one page
+          const yIn = toPt(slice.top + (a.y + a.h / 2) * layout.scale - slice.from) * k; // from the content top
+          const xPt = ((a.x + Math.min(a.w, 220) * 0.62) / a.cssWidth) * W * k + (layout.fit ? layout.fit.xMm * PT_PER_MM : 0);
+          drawStamp(page, stampImg!, xPt, contentTop - yIn, stampW);
         });
       } else {
-        drawStamp(page, stampImg!, W - 60 - STAMP_W / 2, contentBottom + 10 + STAMP_W / 2);
+        drawStamp(page, stampImg!, W - 60 - stampW / 2, contentBottom + 10 + stampW / 2, stampW);
       }
     });
   }
@@ -246,7 +254,7 @@ export async function buildBidPack(opts: {
       if (stamped('annexes')) {
         added.forEach((p) => {
           const { width } = p.getSize();
-          drawStamp(p, stampImg!, width - 40 - STAMP_W * 0.4, 40 + STAMP_W * 0.4, STAMP_W * 0.8);
+          drawStamp(p, stampImg!, width - 40 - stampW * 0.4, 40 + stampW * 0.4, stampW * 0.8);
         });
       }
     } catch {
@@ -286,7 +294,7 @@ export async function buildBidPack(opts: {
 
   /* "Page X of Y" on every letterhead page. */
   const total = allPages.length;
-  numbered.forEach((p) => {
+  if (opts.pageNumbers !== false) numbered.forEach((p) => {
     const y = footerH + 5;
     const right = `Page ${pageNo(p)} of ${total}`;
     const rw = regular.widthOfTextAtSize(right, 8);

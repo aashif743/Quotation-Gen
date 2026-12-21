@@ -1632,6 +1632,25 @@ async function migrate() {
     await db.execute('ALTER TABLE `companies` ADD COLUMN `stamp_url` VARCHAR(255) NULL');
   } else { console.log('  • companies.stamp_url already present, skipping.'); }
 
+  // 3zj. company_signatures (added 2026-12): a company's saved signatures —
+  // each bid chooses which one signs its documents.
+  if (!(await tableExists('company_signatures'))) {
+    console.log('  • Creating `company_signatures` table...');
+    await db.query(`
+      CREATE TABLE company_signatures (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        company_id INT NOT NULL,
+        name VARCHAR(255) NOT NULL,
+        title VARCHAR(255) NULL,
+        image_url VARCHAR(255) NOT NULL,
+        created_by INT NULL,
+        created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+        KEY idx_company_signatures_company (company_id),
+        CONSTRAINT fk_company_signatures_company FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+  } else { console.log('  • company_signatures table already present, skipping.'); }
+
   // 4. Backfill created_by from each row's company owner so existing records
   //    are attributed to the user who originally owned the company.
   const [qBackfill] = await db.query(

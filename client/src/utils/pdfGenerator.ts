@@ -54,6 +54,8 @@ export interface PdfSliceLayout {
   pxPerMm: number;
   /** Each output page: the canvas rows [from, to) it shows, drawn `top` px below the page top. */
   pages: { from: number; to: number; top: number }[];
+  /** When the element was shrunk to fit one page (`fitOnePage`): the factor (≤ 1) and left offset in mm. */
+  fit?: { k: number; xMm: number };
   /** Signature spots (`[data-stamp-anchor]`) as captured, in CSS px from the element's top-left. */
   anchors?: { x: number; y: number; w: number; h: number; cssWidth: number }[];
 }
@@ -67,7 +69,7 @@ export interface PdfSliceLayout {
  */
 export async function buildElementPdf(
   element: HTMLElement,
-  opts: { pageHeightMm?: number; marginMm?: number; layout?: PdfSliceLayout } = {},
+  opts: { pageHeightMm?: number; marginMm?: number; layout?: PdfSliceLayout; fitOnePage?: boolean } = {},
 ): Promise<jsPDF> {
   const PAGE_H_MM = opts.pageHeightMm || 297;
   // Make sure every image (especially the company logo) is fully loaded
@@ -189,6 +191,16 @@ export async function buildElementPdf(
     opts.layout.scale = CAPTURE_SCALE;
     opts.layout.pxPerMm = pxPerMm;
     opts.layout.pages = [];
+  }
+
+  // Must stay on one page (e.g. a cover page) but is a little too tall: shrink it to fit, centred.
+  if (opts.fitOnePage && canvas.height > pageHeightPx + HEIGHT_TOLERANCE_PX) {
+    const k = pageHeightPx / canvas.height;
+    const xMm = (pageWidthMm * (1 - k)) / 2;
+    opts.layout?.pages.push({ from: 0, to: canvas.height, top: 0 });
+    if (opts.layout) opts.layout.fit = { k, xMm };
+    pdf.addImage(canvas.toDataURL('image/jpeg', JPEG_QUALITY), 'JPEG', xMm, 0, pageWidthMm * k, pageHeightMm, undefined, 'FAST');
+    return pdf;
   }
 
   // Single-page fast path: no slicing needed.

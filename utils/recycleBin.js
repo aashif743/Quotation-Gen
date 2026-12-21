@@ -52,6 +52,7 @@ const SPECS = {
   letter: { table: 'letters', label: 'letter_number', name: 'Letter' },
   bid: { table: 'bids', label: 'bid_number', name: 'Bid', children: [{ table: 'bid_events', fk: 'bid_id' }] },
   bid_document: { table: 'bid_documents', label: 'title', name: 'Bid document' },
+  company_signature: { table: 'company_signatures', label: 'name', name: 'Signature' },
   client: {
     table: 'clients', label: 'name', name: 'Client',
     refs: [['quotations', 'client_id'], ['invoices', 'client_id'], ['delivery_notes', 'client_id'], ['job_cards', 'client_id'], ['contracts', 'client_id']],
@@ -101,6 +102,8 @@ function describe(type, row, parentRow) {
       return [row.client_name, row.title].filter(Boolean).join(' · ');
     case 'bid':
       return [row.procuring_entity, row.title].filter(Boolean).join(' · ');
+    case 'company_signature':
+      return [row.title, 'saved signature'].filter(Boolean).join(' · ');
     case 'bid_document':
       return [row.doc_type, row.file_name].filter(Boolean).join(' · ');
     case 'letter':
