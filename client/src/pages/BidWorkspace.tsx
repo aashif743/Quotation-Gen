@@ -456,7 +456,7 @@ const BidWorkspace: React.FC = () => {
                 canReread={!!bid.source_file_url && canEdit} onReread={reread} rereading={busy === 'reread'} />
             )}
             {tab === 'checklist' && <ChecklistTab data={data} update={update} docs={docs} isAdmin={isAdmin} />}
-            {tab === 'prices' && <PricesTab data={data} update={update} currency={currency} />}
+            {tab === 'prices' && <PricesTab data={data} update={update} currency={currency} primary={primary} fileBase={[bid.bid_number, data.tender?.reference_number].filter(Boolean).map((x) => pdfFileSegment(String(x))).join('_')} />}
             {tab === 'technical' && <TechnicalTab data={data} update={update} onBrochure={canEdit ? () => setDialog('brochure') : undefined} />}
             {tab === 'forms' && (
               <div className="space-y-5">

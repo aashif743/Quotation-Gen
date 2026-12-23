@@ -10,6 +10,7 @@ import { ExpiryBadge } from '../../pages/BidProfile';
 import CurrencyInput from '../common/CurrencyInput';
 import { amountInWords } from '../../utils/amountInWords';
 import { formatCurrency } from '../../utils/calculations';
+import ItemsExcel from './ItemsExcel';
 
 export const input = 'w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500';
 export const label = 'block text-sm font-medium text-gray-700 mb-1';
@@ -234,7 +235,7 @@ export const ChecklistTab: React.FC<{ data: BidData; update: Update; docs: BidDo
 
 /* --------------------------------- Prices --------------------------------- */
 
-export const PricesTab: React.FC<{ data: BidData; update: Update; currency: string }> = ({ data, update, currency }) => {
+export const PricesTab: React.FC<{ data: BidData; update: Update; currency: string; primary?: string; fileBase?: string }> = ({ data, update, currency, primary = '#4F46E5', fileBase = '' }) => {
   const items = data.items || [];
   const o = data.options || {};
   const tot = bidTotals(data);
@@ -247,6 +248,10 @@ export const PricesTab: React.FC<{ data: BidData; update: Update; currency: stri
       <div className={card}>
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <h3 className="text-base font-semibold text-gray-900">Price schedule</h3>
+          <ItemsExcel items={items} currency={currency} primary={primary} fileBase={fileBase}
+            onImport={(next) => update((d) => ({ ...d, items: next }))} />
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-3 mb-4 -mt-2">
           <div className="inline-flex rounded-lg border border-gray-300 p-0.5 text-sm">
             {([['inclusive', 'Prices include VAT & levy'], ['separate', 'Add VAT & levy']] as const).map(([k, l]) => (
               <button key={k} type="button" onClick={() => setO({ tax_mode: k })}
